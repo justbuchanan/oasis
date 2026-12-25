@@ -41,6 +41,16 @@ const HTTP_SERVER_STACK_SIZE: usize = 12240;
 // Max payload length
 const MAX_REQUEST_LEN: usize = 512;
 
+// If wifi credentials are configured, but there hasn't been a working
+// connection for this long, restart the esp32.
+const MAX_WIFI_DOWN_DURATION: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+// Stack size for the thread that records to influxdb.
+const INFLUXDB_THREAD_STACK_SIZE: usize = 8192;
+
+// Timeout for http requests made to influxdb.
+const INFLUXDB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 // this channel sends wifi config changes to the wifi management task, which
 // asynchronously handles connecting and setting up access point mode.
 static WIFI_DETAILS_CHANNEL: Channel<CriticalSectionRawMutex, Option<WifiDetails>, 1> =
@@ -332,7 +342,12 @@ async fn main(spawner: Spawner) {
     }
 
     spawner.must_spawn(terrarium_controller_main_loop(controller.clone()));
-    spawner.must_spawn(record_to_influxdb_forever(controller.clone()));
+    let influx_ctlr = controller.clone();
+    std::thread::Builder::new()
+        .name("influxdb".into())
+        .stack_size(INFLUXDB_THREAD_STACK_SIZE)
+        .spawn(move || record_to_influxdb_forever(influx_ctlr))
+        .expect("Spawning influxdb thread should succeed");
     spawner.must_spawn(reset_button_watcher(
         peripherals.pins.gpio9,
         controller.clone(),
@@ -475,11 +490,15 @@ async fn try_connect_wifi_with_ap_fallback(
 // Subscribe to a channel that passes WifiDetails on each change. Setup an
 // access point or network connection based on them. If connect fails, setup an
 // access point, then periodically retry the connection to the specified
-// network in case it comes back online.
+// network in case it comes back online. As a last resort, restart the esp32 if
+// we have credentials but haven't had a working connection for a long time.
 #[embassy_executor::task]
 async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
     let mut latest_wifi_setup_time = Instant::now();
     let mut latest_wifi_details: Option<WifiDetails> = None;
+    // Last time the station connection was verified to be up (associated and
+    // has an ip address).
+    let mut latest_sta_ok_time = Instant::now();
 
     loop {
         match select::select(
@@ -505,6 +524,7 @@ async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
                 let mut wifi = wifi.lock().unwrap();
                 try_connect_wifi_with_ap_fallback(&mut wifi, &latest_wifi_details).await;
                 latest_wifi_setup_time = Instant::now();
+                latest_sta_ok_time = Instant::now();
             }
             select::Either::Second(_) => {
                 if latest_wifi_details.is_some() {
@@ -528,26 +548,39 @@ async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
                                 .await;
                             latest_wifi_setup_time = Instant::now();
                         }
-                    } else {
-                        let wifi_still_connected = match wifi.is_connected() {
-                            Ok(is_connected) => is_connected,
-                            Err(err) => {
-                                log::error!("Error getting wifi connection status: {}", err);
-                                false
-                            }
-                        };
+                    } else if !sta_connection_ok(&wifi) {
+                        // wifi connection got dropped or lost its ip address, try again
+                        log::warn!("Wifi connection is down, reconnecting...");
+                        try_connect_wifi_with_ap_fallback(&mut wifi, &latest_wifi_details).await;
+                        latest_wifi_setup_time = Instant::now();
+                    }
 
-                        if !wifi_still_connected {
-                            // wifi connection got dropped, try again
-                            try_connect_wifi_with_ap_fallback(&mut wifi, &latest_wifi_details)
-                                .await;
-                            latest_wifi_setup_time = Instant::now();
-                        }
+                    if sta_connection_ok(&wifi) {
+                        latest_sta_ok_time = Instant::now();
+                    } else if (Instant::now() - latest_sta_ok_time) > MAX_WIFI_DOWN_DURATION {
+                        log::error!(
+                            "No working wifi connection for {:?}, restarting esp32",
+                            MAX_WIFI_DOWN_DURATION
+                        );
+                        esp_idf_hal::reset::restart();
                     }
                 }
             }
         };
     }
+}
+
+// Returns true if we're connected to a wifi network and have an ip address.
+fn sta_connection_ok(wifi: &AsyncWifi<EspWifi<'static>>) -> bool {
+    let connected = wifi.is_connected().unwrap_or_else(|err| {
+        log::error!("Error getting wifi connection status: {}", err);
+        false
+    });
+    let netif_up = wifi.wifi().sta_netif().is_up().unwrap_or_else(|err| {
+        log::error!("Error getting wifi netif status: {}", err);
+        false
+    });
+    connected && netif_up
 }
 
 // Create our own wifi network named "oasis-xxxx" (where xxxx is a random 4-digit number)
@@ -611,6 +644,10 @@ async fn connect_wifi(
 
     wifi.set_configuration(&wifi_configuration)?;
     wifi.start().await?;
+    // Power saving makes mdns and incoming connections unreliable.
+    esp_idf_svc::sys::esp!(unsafe {
+        esp_idf_svc::sys::esp_wifi_set_ps(esp_idf_svc::sys::wifi_ps_type_t_WIFI_PS_NONE)
+    })?;
     wifi.connect().await?;
     wifi.wait_netif_up().await?;
 
@@ -730,22 +767,38 @@ fn record_to_influxdb(
     Ok(())
 }
 
-// Records the terrarium's state to influx db every 10 seconds.
-#[embassy_executor::task]
-async fn record_to_influxdb_forever(controller: Arc<Mutex<TerrariumController>>) {
+// Records the terrarium's state to influx db every 10 seconds. Runs on its own
+// thread because the http requests are blocking and would otherwise stall the
+// async executor (controller loop, wifi management, etc).
+fn record_to_influxdb_forever(controller: Arc<Mutex<TerrariumController>>) {
     loop {
-        Timer::after(Duration::from_secs(10)).await;
-        let ctlr = spin_lock_mutex(&*controller).await;
-        if let Some(config) = &ctlr.config().influxdb {
-            let mut client =
-                HttpClient::wrap(EspHttpConnection::new(&Default::default()).expect("default"));
-            let locked_terrarium = &*ctlr.terrarium();
-            let mut terrarium = spin_lock_mutex(locked_terrarium).await;
-            if let Err(err) =
-                record_to_influxdb(&mut client, config, &get_terrarium_state(&mut *terrarium))
-            {
-                log::error!("Error recording to influxdb: {err}");
+        std::thread::sleep(std::time::Duration::from_secs(10));
+
+        // Copy config and state, then release the locks before making the
+        // (potentially slow) http request.
+        let (config, state) = {
+            let ctlr = controller.lock().unwrap();
+            let Some(config) = ctlr.config().influxdb.clone() else {
+                continue;
+            };
+            let terrarium = ctlr.terrarium();
+            let state = get_terrarium_state(&mut *terrarium.lock().unwrap());
+            (config, state)
+        };
+
+        let conn = match EspHttpConnection::new(&esp_idf_svc::http::client::Configuration {
+            timeout: Some(INFLUXDB_TIMEOUT),
+            ..Default::default()
+        }) {
+            Ok(conn) => conn,
+            Err(err) => {
+                log::error!("Error creating influxdb http connection: {err}");
+                continue;
             }
+        };
+        let mut client = HttpClient::wrap(conn);
+        if let Err(err) = record_to_influxdb(&mut client, &config, &state) {
+            log::error!("Error recording to influxdb: {err}");
         }
     }
 }
