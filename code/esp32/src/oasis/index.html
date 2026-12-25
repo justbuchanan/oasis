@@ -2,1338 +2,1876 @@
 <html lang="en">
     <head>
         <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <!-- maximum-scale disables pinch zoom on Android. iOS ignores it, see gesturestart below. -->
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+        />
+        <meta name="theme-color" content="#1c2a1f" />
         <title>Oasis Terrarium</title>
         <!-- prevent favicon requests -->
         <link rel="icon" href="data:image/png;base64,iVBORw0KGgo=" />
         <style>
             :root {
-                --main-green: #4caf50;
-                --light-green: #8bc34a;
-                --dark-green: #2e7d32;
-                --bg-color: #f5f5f5;
-                --card-bg: white;
-                --text-color: #333;
-                --error-color: #f44336;
+                color-scheme: light dark;
+                --bg: #f4f6f0;
+                --card: #fff;
+                --field: #fff;
+                --text: #1a2118;
+                --muted: #5b6656;
+                --border: #c5cebe;
+                --divider: #e3e8dd;
+                --track: #cfd6c9;
+                --accent: #3d6620;
+                --on-accent: #fff;
+                --soft: #e9f0e0;
+                --error: #b3261e;
+                /* one color per actuator, used wherever it appears */
+                --lights: #b97c00;
+                --mist: #217fad;
+                --fan: #4b8427;
+                --gutter: 16px;
+                --rounded:
+                    ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto,
+                    sans-serif;
             }
-
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #0f140e;
+                    --card: #192017;
+                    --field: #10150f;
+                    --text: #e8ede3;
+                    --muted: #a0ab99;
+                    --border: #414b3c;
+                    --divider: #2a3326;
+                    --track: #465041;
+                    --accent: #b9d653;
+                    --on-accent: #182008;
+                    --soft: #28321f;
+                    --error: #ff8a80;
+                    --lights: #eebb3d;
+                    --mist: #6fbbe0;
+                    --fan: #8fc45c;
+                }
+            }
             * {
                 box-sizing: border-box;
+                min-width: 0;
                 margin: 0;
                 padding: 0;
+                /* No double-tap zoom. iOS only follows this on controls, see touchend. */
+                touch-action: manipulation;
             }
-
+            [hidden] {
+                display: none !important;
+            }
+            html {
+                -webkit-text-size-adjust: 100%;
+                text-size-adjust: 100%;
+            }
             body {
-                font-family:
-                    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-                    Arial, sans-serif;
-                line-height: 1.6;
-                color: var(--text-color);
-                background-color: var(--bg-color);
-                padding: 15px;
-                max-width: 600px;
+                font:
+                    1rem/1.4 system-ui,
+                    -apple-system,
+                    "Segoe UI",
+                    Roboto,
+                    Arial,
+                    sans-serif;
+                display: flex;
+                flex-direction: column;
+                min-height: 100vh;
+                min-height: 100dvh;
+                color: var(--text);
+                background: var(--bg);
+                -webkit-tap-highlight-color: transparent;
+            }
+            .wrap {
+                max-width: 1100px;
                 margin: 0 auto;
+                padding-left: max(var(--gutter), env(safe-area-inset-left));
+                padding-right: max(var(--gutter), env(safe-area-inset-right));
             }
-
+            h1,
+            h2,
+            h3,
+            .reading {
+                font-family: var(--rounded);
+            }
             h1 {
-                color: var(--dark-green);
-                border-bottom: 2px solid var(--main-green);
-                padding-bottom: 10px;
-                margin-bottom: 20px;
-                text-align: center;
+                font-size: 1.375rem;
             }
-
-            .card {
-                background: var(--card-bg);
-                border-radius: 8px;
-                box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-                padding: 12px;
-                margin-bottom: 20px;
+            h2 {
+                font-size: 1.375rem;
+                margin: 28px 0 12px;
             }
-
-            .control-item {
-                margin-bottom: 15px;
+            h3 {
                 display: flex;
                 align-items: center;
+                gap: 8px;
+                font-size: 1.125rem;
+            }
+            fieldset {
+                border: none;
+            }
+            fieldset:disabled {
+                opacity: 0.5;
+            }
+            .note {
+                font-size: 0.875rem;
+                color: var(--muted);
+            }
+            .icon {
+                flex: none;
+                width: 24px;
+                height: 24px;
+                color: var(--c);
+            }
+            .lights {
+                --c: var(--lights);
+            }
+            .mist {
+                --c: var(--mist);
+            }
+            .fan {
+                --c: var(--fan);
             }
 
-            .value-display {
-                margin-left: 10px;
-                min-width: 5ch;
-                text-align: right;
+            /* iOS also uses this color behind the status bar. */
+            header {
+                position: sticky;
+                top: 0;
+                z-index: 2;
+                padding-top: env(safe-area-inset-top);
+                background: #1c2a1f;
+                color: #f2f6ec;
             }
 
-            label {
+            header .wrap {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                width: 100%;
+                min-height: 56px;
+            }
+
+            /* The terrarium on a table, drawn according to its current state */
+            #scene {
+                --light: 0;
+                position: relative;
+                overflow: hidden;
+                background: #1c2a1f;
+                color: #f2f6ec;
+            }
+
+            /* table */
+            #scene::after {
+                content: "";
+                position: absolute;
+                inset: auto 0 0;
+                height: 48px;
+                background: linear-gradient(#8a5a33, #6b4325);
+                border-top: 2px solid #a87043;
+            }
+
+            #scene .wrap {
+                position: relative;
+                z-index: 1;
+                display: grid;
+                grid-template-columns: minmax(0, 170px) minmax(0, auto);
+                gap: 28px;
+                justify-content: center;
+                padding-top: 8px;
+                padding-bottom: 14px;
+            }
+
+            .connection {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 0.875rem;
+                white-space: nowrap;
+            }
+            .connection::before {
+                content: "";
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background: #ffb74d;
+            }
+            .connection.connected::before {
+                background: #b9d653;
+            }
+            #scene svg {
+                align-self: end;
+                display: block;
+                width: 100%;
+                overflow: visible;
+            }
+            .readings {
+                align-self: center;
+                padding-bottom: 40px;
+            }
+            .readings .note {
+                color: #b9c7b5;
+            }
+            .reading {
+                font-size: clamp(2.25rem, 11vw, 3rem);
+                font-weight: 600;
+                line-height: 1.1;
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
+            #temp-f {
+                min-height: 1.4em;
+                margin-bottom: 14px;
+            }
+            #last-updated {
+                margin-top: 14px;
+                font-variant-numeric: tabular-nums;
+            }
+            /* sqrt-like curve so that dim settings are still visible */
+            .glow {
+                opacity: calc(var(--light) * 0.9);
+                transition: opacity 0.3s;
+            }
+            .shade {
+                opacity: calc(0.62 - var(--light) * 0.62);
+                transition: opacity 0.3s;
+            }
+            .puff {
+                opacity: 0;
+            }
+            .misting .puff {
+                animation: puff 3s linear infinite;
+            }
+            .puff:nth-child(2) {
+                animation-delay: -1s !important;
+            }
+            .puff:nth-child(3) {
+                animation-delay: -2s !important;
+            }
+            @keyframes puff {
+                0% {
+                    opacity: 0;
+                    transform: translateY(0);
+                }
+                30% {
+                    opacity: 0.6;
+                }
+                100% {
+                    opacity: 0;
+                    transform: translateY(110px);
+                }
+            }
+            /* Cards */
+            .card {
+                background: var(--card);
+                border: 1px solid var(--divider);
+                border-radius: 16px;
+                padding: 16px;
+            }
+            .card + .card {
+                margin-top: 12px;
+            }
+            main {
                 flex: 1;
-                font-weight: 500;
+                background: var(--bg);
+                padding-bottom: calc(40px + env(safe-area-inset-bottom));
             }
 
-            .slider {
-                -webkit-appearance: none;
-                width: 60%;
-                height: 6px;
-                border-radius: 5px;
-                background: #d3d3d3;
-                outline: none;
+            /* Controls */
+            .tiles {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 12px;
+                margin: 12px 0;
+            }
+            .tile {
+                display: grid;
+                grid-template-columns: 1fr auto;
+                gap: 12px 8px;
+                align-items: center;
+                margin: 0 !important;
+                font-family: var(--rounded);
+                font-size: 1.125rem;
+                font-weight: 600;
+                cursor: pointer;
+            }
+            .tile .icon {
+                width: 28px;
+                height: 28px;
+            }
+            .row {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                min-height: 48px;
+                cursor: pointer;
+            }
+            .card > input[type="range"] {
+                margin-bottom: -8px;
             }
 
-            .slider::-webkit-slider-thumb {
+            .slider-label {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                margin-top: 8px;
+            }
+            .slider-label:first-child {
+                margin-top: 0;
+            }
+            .slider-label output {
+                margin-left: auto;
+                font-variant-numeric: tabular-nums;
+                font-weight: 600;
+            }
+            .slider-label.big {
+                font: 600 1.125rem var(--rounded);
+            }
+
+            input[type="range"] {
+                --fill: 0%;
                 -webkit-appearance: none;
                 appearance: none;
-                width: 18px;
-                height: 18px;
-                border-radius: 50%;
-                background: var(--main-green);
+                display: block;
+                width: 100%;
+                height: 44px;
+                background: transparent;
                 cursor: pointer;
+                /* Keep the page scrollable when a swipe starts on a slider. */
+                touch-action: pan-y pinch-zoom;
             }
-
-            .slider::-moz-range-thumb {
-                width: 18px;
-                height: 18px;
+            input[type="range"]::-webkit-slider-runnable-track {
+                height: 8px;
+                border-radius: 4px;
+                background: linear-gradient(
+                    to right,
+                    var(--c) var(--fill),
+                    var(--track) var(--fill)
+                );
+            }
+            input[type="range"]::-moz-range-track {
+                height: 8px;
+                border-radius: 4px;
+                background: var(--track);
+            }
+            input[type="range"]::-moz-range-progress {
+                height: 8px;
+                border-radius: 4px;
+                background: var(--c);
+            }
+            input[type="range"]::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                width: 28px;
+                height: 28px;
+                margin-top: -10px;
+                border: 7px solid #fff;
                 border-radius: 50%;
-                background: var(--main-green);
-                cursor: pointer;
+                background: var(--c);
+                box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
             }
-
+            input[type="range"]::-moz-range-thumb {
+                box-sizing: border-box;
+                width: 28px;
+                height: 28px;
+                border: 7px solid #fff;
+                border-radius: 50%;
+                background: var(--c);
+                box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
+            }
             input[type="checkbox"] {
                 -webkit-appearance: none;
                 appearance: none;
-                width: 40px;
-                height: 20px;
-                background: #d3d3d3;
-                border-radius: 20px;
-                position: relative;
+                flex: none;
+                width: 50px;
+                height: 30px;
+                border-radius: 15px;
+                background: var(--track);
                 cursor: pointer;
-                transition: background 0.3s;
+                transition: background 0.2s;
             }
-
-            input[type="checkbox"]:checked {
-                background: var(--main-green);
-            }
-
-            input[type="checkbox"]:before {
+            input[type="checkbox"]::before {
                 content: "";
-                position: absolute;
-                width: 18px;
-                height: 18px;
+                display: block;
+                width: 26px;
+                height: 26px;
+                margin: 2px;
                 border-radius: 50%;
-                top: 1px;
-                left: 1px;
-                background: white;
-                transition: left 0.3s;
+                background: #fff;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+                transition: transform 0.2s;
+            }
+            input[type="checkbox"]:checked {
+                background: var(--c);
+            }
+            input[type="checkbox"]:checked::before {
+                transform: translateX(20px);
             }
 
-            input[type="checkbox"]:checked:before {
-                left: 21px;
+            /* Labeled fields */
+            .field {
+                display: block;
+                flex: 1 1 0;
+            }
+            .field > span {
+                display: block;
+                margin-bottom: 4px;
+                font-size: 0.875rem;
+                color: var(--muted);
+                white-space: nowrap;
+            }
+            .field-row {
+                display: flex;
+                align-items: flex-end;
+                gap: 12px;
+            }
+            .field input,
+            .field select {
+                -webkit-appearance: none;
+                appearance: none;
+                display: block;
+                width: 100%;
+                height: 44px;
+                padding: 0 10px;
+                border: 1px solid var(--border);
+                border-radius: 10px;
+                background: var(--field);
+                color: var(--text);
+                font-family: inherit;
+                /* iOS zooms in on focus if this is less than 16px. */
+                font-size: max(16px, 1rem);
+            }
+            @media (max-width: 350px) {
+                .field-row {
+                    gap: 8px;
+                }
+                .field input {
+                    padding: 0 6px;
+                }
             }
 
-            input:disabled {
-                opacity: 0.6;
-                cursor: not-allowed;
+            /* arrow */
+            .field select {
+                padding-right: 32px;
+                background-image:
+                    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+                background-position:
+                    right 17px center,
+                    right 12px center;
+                background-size: 5px 5px;
+                background-repeat: no-repeat;
             }
 
-            .sensors-grid {
-                display: grid;
-                grid-template-columns: 1fr 1fr;
-                grid-gap: 10px;
+            #timezone-notice {
+                margin-top: 14px;
+                padding-top: 14px;
+                border-top: 1px solid var(--divider);
             }
-
-            .sensor-item {
-                background-color: rgba(76, 175, 80, 0.1);
-                border-radius: 6px;
-                padding: 10px;
-                text-align: center;
-            }
-
-            .sensor-value {
-                font-size: 1.2em;
-                font-weight: bold;
-                color: var(--dark-green);
-            }
-
-            .sensor-label {
-                font-size: 0.9em;
-                opacity: 0.8;
-            }
-
-            .status {
-                font-size: 0.8em;
-                text-align: right;
-                color: #666;
-                margin-top: 5px;
-            }
-
-            .error-message {
-                background-color: rgba(244, 67, 54, 0.1);
-                border-left: 3px solid var(--error-color);
-                padding: 10px 15px;
+            #timezone-notice button {
                 margin-top: 10px;
-                color: var(--error-color);
-                font-size: 0.9em;
-                display: none;
             }
 
-            .error-message.visible {
+            .field input[type="time"] {
+                line-height: 42px;
+            }
+            .field input::-webkit-date-and-time-value {
+                text-align: left;
+            }
+            /* The icon hides part of the time on narrow screens. */
+            @media (max-width: 600px) {
+                .field input::-webkit-calendar-picker-indicator {
+                    display: none;
+                }
+            }
+            button {
+                -webkit-appearance: none;
+                appearance: none;
+                min-height: 44px;
+                padding: 0 16px;
+                border: none;
+                border-radius: 10px;
+                background: var(--soft);
+                color: var(--accent);
+                font: inherit;
+                font-weight: 600;
+                cursor: pointer;
+            }
+            button.primary {
+                background: var(--accent);
+                color: var(--on-accent);
+            }
+            button.wide {
+                width: 100%;
+            }
+            button:active {
+                opacity: 0.7;
+            }
+            :focus-visible {
+                outline: 2px solid var(--accent);
+                outline-offset: 2px;
+            }
+
+            /* Timeline of the whole day */
+            .timeline {
+                display: grid;
+                grid-template-columns: auto 1fr;
+                gap: 6px 10px;
+                margin-top: 14px;
+            }
+            .lane {
+                position: relative;
+                height: 24px;
+                overflow: hidden;
+                border-radius: 6px;
+                background: var(--bg);
+            }
+            .lane i {
+                position: absolute;
+                top: 0;
+                bottom: 0;
+                min-width: 3px;
+                border-radius: 2px;
+                background: var(--c);
+            }
+            .lanes {
+                position: relative;
+                display: grid;
+                gap: 6px;
+            }
+            #now {
+                position: absolute;
+                top: -4px;
+                bottom: -4px;
+                width: 2px;
+                margin-left: -1px;
+                background: var(--text);
+                border-radius: 1px;
+            }
+            .lane-icons {
+                display: grid;
+                gap: 6px;
+            }
+            .hours {
+                grid-column: 2;
+                display: grid;
+                grid-template-columns: repeat(4, 1fr);
+                font-size: 0.8125rem;
+                color: var(--muted);
+            }
+
+            /* Schedule */
+            x-schedule-list,
+            x-schedule-entry {
                 display: block;
             }
-
-            .reconnecting {
-                color: var(--dark-green);
-                font-style: italic;
+            x-schedule-entry {
+                padding: 12px 0;
+                border-bottom: 1px solid var(--divider);
+            }
+            .schedule-entries {
+                margin-bottom: 12px;
+            }
+            .schedule-entries:empty::before {
+                content: "Nothing scheduled";
+                display: block;
+                padding-top: 12px;
+                font-size: 0.875rem;
+                color: var(--muted);
+            }
+            .delete-button {
+                flex: none;
+                width: 44px;
+                padding: 0;
+                background: transparent;
+                color: var(--error);
+            }
+            .delete-button svg {
+                display: block;
+                margin: auto;
             }
 
-            /* Wi-Fi Settings Form Styling */
-            #timezone-form div,
-            #wifi-form div {
-                display: flex;
-                align-items: center;
-                margin-bottom: 15px; /* Vertical margin for rows */
-            }
-
-            #timezone-form label,
-            #wifi-form label {
-                flex-basis: 150px; /* Fixed width for labels */
-                margin-right: 10px; /* Space between label and input */
-            }
-
-            #timezone-form select,
-            #wifi-form input[type="text"],
-            #wifi-form input[type="password"] {
-                flex-grow: 1;
-                padding: 8px;
-                border: 1px solid #ccc;
-                border-radius: 4px;
-                font-size: 1em;
-            }
-
-            /* Wrapper for password input and toggle button */
-            .password-wrapper {
-                display: flex;
-                align-items: center;
-                flex-grow: 1;
-            }
-
-            /* Positioning for button next to password entry */
-            #password {
-                border-top-right-radius: 0;
-                border-bottom-right-radius: 0;
-                /* This is a terrible hack to make the password field align with the ssid field. do better. */
-                width: 172px;
-            }
-
-            #toggle-password {
-                padding: 8px;
-                border: 1px solid #ccc;
-                border-left: none;
-                background-color: #eee;
-                border-top-right-radius: 4px;
-                border-bottom-right-radius: 4px;
-                font-size: 0.9em;
-                height: 38px;
-            }
-
-            #toggle-password:hover {
-                background-color: #ddd;
-            }
-
-            button {
-                border: none;
-                border-radius: 4px;
+            /* Settings */
+            summary {
+                font: 600 1.125rem var(--rounded);
+                min-height: 28px;
                 cursor: pointer;
             }
-
-            #wifi-form button[type="submit"] {
-                background-color: var(--main-green);
-                color: white;
-                padding: 10px 20px;
-                font-size: 1em;
-                margin-top: 10px; /* Margin above the button */
-                display: block; /* Make button block to center it */
-                margin-left: auto;
-                margin-right: auto;
+            #settings-form {
+                display: grid;
+                gap: 16px;
+                padding-top: 16px;
+            }
+            #settings-form .note {
+                margin-top: 4px;
+                overflow-wrap: anywhere;
             }
 
-            #wifi-form button[type="submit"]:hover {
-                background-color: var(--dark-green);
+            /* Messages */
+            #toast {
+                position: fixed;
+                z-index: 3;
+                left: var(--gutter);
+                right: var(--gutter);
+                bottom: calc(16px + env(safe-area-inset-bottom));
+                width: fit-content;
+                max-width: 568px;
+                margin: 0 auto;
+                padding: 12px 16px;
+                border-radius: 10px;
+                background: #2b3a2d;
+                color: #fff;
+                box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+                overflow-wrap: anywhere;
             }
-
-            #wifi-form hr {
-                margin-top: 20px; /* Space above hr */
-                margin-bottom: 20px; /* Space below hr */
+            #toast.error {
+                background: #b3261e;
             }
+            /* Wider windows */
+            @media (min-width: 700px) {
+                #scene .wrap {
+                    grid-template-columns: 1fr 190px 1fr;
+                    gap: 40px;
+                }
+                .readings {
+                    display: contents;
+                }
+                .readings > div {
+                    align-self: center;
+                    padding-bottom: 40px;
+                }
+                .readings > :first-child {
+                    order: -1;
+                    text-align: right;
+                }
+                .reading {
+                    font-size: 3.5rem;
+                }
+                #temp-f,
+                #last-updated {
+                    margin: 4px 0 0;
+                }
 
-            .card-footnote {
-                font-size: 0.9em;
-                color: #666;
-            }
-
-            #auto-mist-container {
-                display: flex;
-                align-items: center;
-            }
-
-            #auto-mist-container input[type="checkbox"] {
-                margin-right: 10px;
-            }
-
-            x-schedule-entry {
-                /*                display: block;*/
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 5px;
-                border-bottom: 1px solid #eee;
-                padding-bottom: 10px;
-            }
-
-            .schedule-entry-container {
-                flex-grow: 1;
-                margin-right: 10px;
-                display: flex;
-                flex-direction: column;
-            }
-
-            /* Mobile responsive layout */
-            @media (max-width: 600px) {
-                x-schedule-entry {
-                    align-items: flex-start;
-                    flex-direction: column;
+                #controls,
+                #schedule,
+                #settings {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: 12px;
+                    align-items: start;
+                }
+                #controls {
                     align-items: stretch;
                 }
-
-                .schedule-entry-container {
-                    margin-right: 0;
-                    margin-bottom: 10px;
+                #controls .note,
+                #overview {
+                    grid-column: 1 / -1;
+                }
+                .tiles,
+                .card + .card {
+                    margin: 0;
+                }
+                /* lights and fan are short, so stack them next to mist */
+                #schedule > .mist {
+                    grid-area: 2 / 2 / span 2;
+                }
+                #schedule > .fan {
+                    grid-column: 1;
                 }
 
-                .delete-button {
-                    align-self: flex-end;
+                #timezone-notice {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 16px;
                 }
-
-                .schedule-entry-row > p {
-                    font-size: 14px;
+                #timezone-notice button {
+                    flex: none;
+                    width: auto;
+                    margin: 0;
                 }
             }
 
-            hr {
-                margin-bottom: 10px;
+            @media (hover: hover) {
+                button:hover,
+                summary:hover {
+                    filter: brightness(0.94);
+                }
+                .field input:hover,
+                .field select:hover {
+                    border-color: var(--muted);
+                }
             }
 
-            .card-sub-section + .card-sub-section {
-                margin-top: 20px;
-            }
-
-            .card-sub-sub-section + .card-sub-sub-section {
-                margin-top: 20px;
-            }
-
-            .schedule-entry-container input {
-                margin-right: 8px;
-                margin-left: 8px;
-            }
-
-            .schedule-entry-container input[type="checkbox"] {
-                margin-left: 0px;
-            }
-
-            .schedule-entry-row {
-                display: flex;
-                flex-wrap: nowrap;
-                align-items: center;
-                margin-top: 4px;
-                margin-bottom: 4px;
-            }
-
-            .add-button {
-                background-color: var(--main-green);
-                color: white;
-                padding: 8px 16px;
-                font-size: 0.9em;
-            }
-
-            .add-button:hover {
-                background-color: var(--dark-green);
-            }
-
-            .delete-button {
-                background-color: var(--error-color);
-                color: white;
-                padding: 6px 12px;
-                font-size: 0.9em;
-            }
-
-            .delete-button:hover {
-                background-color: #d32f2f; /* darker red */
+            @media (prefers-reduced-motion: reduce) {
+                * {
+                    animation: none !important;
+                    transition: none !important;
+                }
+                .misting .puff {
+                    opacity: 0.5;
+                }
             }
         </style>
     </head>
     <body>
-        <h1>Oasis Terrarium</h1>
-
-        <h2>Status</h2>
-        <div class="card">
-            <div class="sensors-grid">
-                <div class="sensor-item">
-                    <div class="sensor-label">Temperature</div>
-                    <div class="sensor-value" id="temp">?</div>
-                </div>
-                <div class="sensor-item">
-                    <div class="sensor-label">Humidity</div>
-                    <div class="sensor-value" id="humid">?</div>
-                </div>
-            </div>
-            <div class="status">
-                Last updated: <span id="last-updated">?</span>
-            </div>
-            <div id="error-message" class="error-message"></div>
-        </div>
-
-        <h2>Controls</h2>
-        <div class="card">
-            <div class="control-item">
-                <label for="lights">Lights</label>
-                <input
-                    type="range"
-                    min="0"
-                    max="20"
-                    value="0"
-                    class="slider"
-                    id="lights"
-                    disabled
+        <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+            <symbol id="i-lights" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="5" fill="currentColor" />
+                <path
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
                 />
-                <div class="value-display" id="light-control-value-display">
-                    0%
-                </div>
-            </div>
-
-            <div class="control-item">
-                <label for="mister">Mister</label>
-                <input type="checkbox" id="mister" name="mister" disabled />
-            </div>
-
-            <div class="control-item">
-                <label for="fans">Fan</label>
-                <input type="checkbox" id="fans" name="fans" disabled />
-            </div>
-            <p class="card-footnote">
-                The above controls take effect for 30 seconds, then the
-                terrarium reverts to its schedule.
-            </p>
-        </div>
-
-        <h2>Schedule</h2>
-        <div class="card">
-            <h3>Lights</h3>
-            <hr />
-            <div class="control-item">
-                <label for="light-schedule-intensity">Light Intensity</label>
-                <input
-                    type="range"
-                    min="0"
-                    max="20"
-                    class="slider"
-                    id="light-schedule-intensity"
+            </symbol>
+            <symbol id="i-mist" viewBox="0 0 24 24">
+                <path
+                    fill="currentColor"
+                    d="M12 2C15 7 19 10.500 19 15A7 7 0 0 1 5 15C5 10.500 9 7 12 2Z"
                 />
-                <div class="value-display" id="light-schedule-value-display">
-                    50%
+            </symbol>
+            <symbol id="i-fan" viewBox="0 0 24 24">
+                <g fill="currentColor">
+                    <path id="blade" d="M12 11C8 9 8 2 13 2C18 2 16 8 12 11Z" />
+                    <use href="#blade" transform="rotate(120 12 12)" />
+                    <use href="#blade" transform="rotate(240 12 12)" />
+                    <circle cx="12" cy="12" r="2" />
+                </g>
+            </symbol>
+        </svg>
+        <header>
+            <div class="wrap">
+                <h1>Oasis Terrarium</h1>
+                <div class="connection" id="connection" role="status">
+                    Connecting…
                 </div>
             </div>
-            <div class="control-item">
-                <label for="light-schedule-on-time">On Time</label>
-                <input type="time" id="light-schedule-on-time" />
-            </div>
-            <div class="control-item">
-                <label for="light-schedule-off-time">Off Time</label>
-                <input type="time" id="light-schedule-off-time" />
-            </div>
-
-            <div class="card-sub-section">
-                <h3>Mist</h3>
-                <hr />
-
-                <div class="card-sub-sub-section">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <h4>Auto Mist</h4>
-                        <input type="checkbox" id="auto-mist-enabled" disabled />
-                    </div>
-                    <div id="auto-mist-container">
-                        <label for="mist-minimum-humidity" disabled
-                            >Minimum Humidity:</label
-                        >
-                        <input
-                            type="range"
-                            id="mist-minimum-humidity"
-                            class="slider"
-                            min="0"
-                            max="95"
-                            value="0"
-                            disabled
+        </header>
+        <div id="scene">
+            <div class="wrap">
+                <svg viewBox="0 0 200 312" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="beam" x1="0" y1="0" x2="0" y2="1">
+                            <stop
+                                offset="0"
+                                stop-color="#fff6cf"
+                                stop-opacity=".85"
+                            />
+                            <stop
+                                offset="1"
+                                stop-color="#f3efa0"
+                                stop-opacity="0"
+                            />
+                        </linearGradient>
+                        <linearGradient id="plastic" x1="0" x2="1">
+                            <stop offset="0" stop-color="#0c0e0c" />
+                            <stop offset=".25" stop-color="#343a34" />
+                            <stop offset=".6" stop-color="#1a1d1a" />
+                            <stop offset="1" stop-color="#080908" />
+                        </linearGradient>
+                        <clipPath id="inside">
+                            <path d="M20 50H180V262Q100 282 20 262Z" />
+                        </clipPath>
+                    </defs>
+                    <ellipse cx="106" cy="302" rx="98" ry="9" opacity=".35" />
+                    <g clip-path="url(#inside)">
+                        <path fill="#2f4634" d="M20 50H180V285H20Z" />
+                        <path
+                            fill="#1d2a1c"
+                            d="M54 262C58 160 74 92 102 88C136 92 150 170 156 262Z"
                         />
-                        <div
-                            class="value-display"
-                            id="mist-minimum-humidity-value-display"
-                        >
-                            0%
+                        <path
+                            fill="#5f8a2a"
+                            d="M20 285V232C46 222 58 196 70 158C80 124 92 104 106 104C124 106 128 146 142 184C152 212 164 226 180 230V285Z"
+                        />
+                        <path
+                            fill="none"
+                            stroke="#a5c63a"
+                            stroke-width="11"
+                            stroke-linecap="round"
+                            stroke-dasharray="0 8"
+                            d="M20 234C46 224 58 198 70 160C80 126 92 107 106 107C124 109 128 148 142 186C152 214 164 228 180 232"
+                        />
+                        <path
+                            fill="none"
+                            stroke="#7fa632"
+                            stroke-width="13"
+                            stroke-linecap="round"
+                            stroke-dasharray="0 11"
+                            d="M30 256C60 240 74 210 84 172M98 128C104 160 124 196 146 222M92 190C104 210 118 226 134 246"
+                        />
+                        <path
+                            fill="none"
+                            stroke="#a87a4e"
+                            stroke-width="7"
+                            stroke-linecap="round"
+                            d="M84 246C92 222 88 206 100 184M94 212C102 206 108 204 112 194"
+                        />
+                        <g fill="none" stroke-dasharray="2.6 2.2">
+                            <path
+                                stroke="#8fcf5a"
+                                stroke-width="15"
+                                d="M134 196C146 200 156 212 158 234"
+                            />
+                            <path
+                                stroke="#6fb548"
+                                stroke-width="13"
+                                d="M76 158C62 154 50 160 44 174"
+                            />
+                        </g>
+                        <path
+                            fill="#7cc04a"
+                            d="M112 142C110 122 116 108 128 100C128 118 124 132 112 142ZM112 142C122 128 136 124 148 128C140 140 126 146 112 142ZM112 142C104 130 94 126 84 130C90 140 100 146 112 142Z"
+                        />
+                        <path
+                            fill="#5fae45"
+                            d="M70 250C58 236 44 232 32 236C42 250 56 254 70 250ZM70 250C72 234 82 224 94 222C92 238 84 248 70 250Z"
+                        />
+                        <path
+                            fill="#c4db57"
+                            d="M20 285V262Q34 246 52 256Q70 242 90 256Q110 244 130 256Q150 244 180 260V285Z"
+                        />
+                        <path
+                            class="shade"
+                            fill="#0a140d"
+                            d="M20 50H180V285H20Z"
+                        />
+                        <path
+                            class="glow"
+                            fill="url(#beam)"
+                            d="M62 50H138L186 285H14Z"
+                        />
+                        <g fill="#e6f4f8">
+                            <g class="puff">
+                                <circle cx="84" cy="74" r="13" />
+                                <circle cx="104" cy="70" r="16" />
+                                <circle cx="122" cy="77" r="12" />
+                            </g>
+                            <g class="puff">
+                                <circle cx="68" cy="74" r="12" />
+                                <circle cx="86" cy="80" r="15" />
+                                <circle cx="106" cy="72" r="11" />
+                            </g>
+                            <g class="puff">
+                                <circle cx="100" cy="78" r="12" />
+                                <circle cx="120" cy="72" r="15" />
+                                <circle cx="138" cy="79" r="11" />
+                            </g>
+                        </g>
+                        <path
+                            fill="#fff"
+                            opacity=".13"
+                            d="M30 50H42V285H30ZM164 50H168V285H164Z"
+                        />
+                    </g>
+                    <path
+                        fill="url(#plastic)"
+                        d="M14 256Q100 278 186 256V292Q100 314 14 292Z"
+                    />
+                    <path
+                        fill="none"
+                        stroke="#5a625a"
+                        d="M14 256Q100 278 186 256"
+                    />
+                    <rect
+                        x="86"
+                        y="0"
+                        width="28"
+                        height="10"
+                        rx="3"
+                        fill="#1a1d1a"
+                    />
+                    <path
+                        fill="url(#plastic)"
+                        d="M10 10Q100 2 190 10V50Q100 62 10 50Z"
+                    />
+                    <path
+                        fill="none"
+                        stroke="#5a625a"
+                        d="M10 10Q100 2 190 10"
+                    />
+                    <g fill="#050605">
+                        <circle cx="30" cy="24" r="2.6" />
+                        <circle cx="38" cy="24" r="2.6" />
+                        <circle cx="46" cy="24" r="2.6" />
+                        <circle cx="54" cy="24" r="2.6" />
+                        <circle cx="142" cy="24" r="2.6" />
+                        <circle cx="150" cy="24" r="2.6" />
+                        <circle cx="158" cy="24" r="2.6" />
+                        <circle cx="166" cy="24" r="2.6" />
+                        <circle cx="34" cy="31" r="2.6" />
+                        <circle cx="42" cy="31" r="2.6" />
+                        <circle cx="50" cy="31" r="2.6" />
+                        <circle cx="58" cy="31" r="2.6" />
+                        <circle cx="146" cy="31" r="2.6" />
+                        <circle cx="154" cy="31" r="2.6" />
+                        <circle cx="162" cy="31" r="2.6" />
+                        <circle cx="170" cy="31" r="2.6" />
+                    </g>
+                </svg>
+                <div class="readings">
+                    <div>
+                        <div class="note">Temperature</div>
+                        <div class="reading" id="temp-c">–</div>
+                        <div class="note" id="temp-f"></div>
+                    </div>
+                    <div>
+                        <div class="note">Humidity</div>
+                        <div class="reading" id="humid">–</div>
+                        <div class="note" id="last-updated"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <main>
+            <div class="wrap">
+                <section>
+                    <h2>Controls</h2>
+                    <fieldset id="controls" disabled>
+                        <div class="card lights">
+                            <div class="slider-label big">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-lights" /></svg
+                                ><label for="lights">Lights</label
+                                ><output for="lights">0%</output>
+                            </div>
+                            <input
+                                type="range"
+                                id="lights"
+                                min="0"
+                                max="100"
+                                step="5"
+                                value="0"
+                            />
                         </div>
-                    </div>
-                </div>
-
-                <div class="card-sub-sub-section">
-                    <h4>Mist Schedule</h4>
-                    <x-schedule-list id="mist-schedule-list"></x-schedule-list>
-                </div>
+                        <div class="tiles">
+                            <label class="card tile mist"
+                                ><svg class="icon" aria-hidden="true">
+                                    <use href="#i-mist" /></svg
+                                ><input type="checkbox" id="mister" /><span
+                                    >Mister</span
+                                ></label
+                            >
+                            <label class="card tile fan"
+                                ><svg class="icon" aria-hidden="true">
+                                    <use href="#i-fan" /></svg
+                                ><input type="checkbox" id="fans" /><span
+                                    >Fan</span
+                                ></label
+                            >
+                        </div>
+                        <p class="note" id="control-note"></p>
+                    </fieldset>
+                </section>
+                <section>
+                    <h2>Schedule</h2>
+                    <!-- disabled until the current config has loaded -->
+                    <fieldset id="schedule" disabled>
+                        <div class="card" id="overview">
+                            <div class="slider-label">
+                                <h3>Every day</h3>
+                                <output class="note" id="clock"></output>
+                            </div>
+                            <div
+                                class="timeline"
+                                role="img"
+                                aria-label="Timeline of the daily light, mist and fan schedule"
+                            >
+                                <div class="lane-icons">
+                                    <span class="lights"
+                                        ><svg class="icon" aria-hidden="true">
+                                            <use href="#i-lights" /></svg></span
+                                    ><span class="mist"
+                                        ><svg class="icon" aria-hidden="true">
+                                            <use href="#i-mist" /></svg></span
+                                    ><span class="fan"
+                                        ><svg class="icon" aria-hidden="true">
+                                            <use href="#i-fan" /></svg
+                                    ></span>
+                                </div>
+                                <div class="lanes">
+                                    <div
+                                        class="lane lights"
+                                        id="lights-lane"
+                                    ></div>
+                                    <div class="lane mist" id="mist-lane"></div>
+                                    <div class="lane fan" id="fan-lane"></div>
+                                    <div id="now" hidden></div>
+                                </div>
+                                <div class="hours" id="hours"></div>
+                            </div>
+                            <div id="timezone-notice" hidden>
+                                <p id="timezone-notice-text"></p>
+                                <button
+                                    type="button"
+                                    class="wide"
+                                    id="use-device-timezone"
+                                >
+                                    Use this device's time zone
+                                </button>
+                            </div>
+                        </div>
+                        <div class="card lights">
+                            <h3>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-lights" /></svg
+                                >Lights
+                            </h3>
+                            <div class="slider-label">
+                                <label for="light-intensity">Intensity</label
+                                ><output for="light-intensity">0%</output>
+                            </div>
+                            <input
+                                type="range"
+                                id="light-intensity"
+                                min="0"
+                                max="100"
+                                step="5"
+                                value="0"
+                            />
+                            <div class="field-row">
+                                <label class="field"
+                                    ><span>On at</span
+                                    ><input type="time" id="light-on-time"
+                                /></label>
+                                <label class="field"
+                                    ><span>Off at</span
+                                    ><input type="time" id="light-off-time"
+                                /></label>
+                            </div>
+                        </div>
+                        <div class="card mist">
+                            <h3>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-mist" /></svg
+                                >Mist
+                            </h3>
+                            <label class="row"
+                                >Mist when humidity is low<input
+                                    type="checkbox"
+                                    id="auto-mist"
+                            /></label>
+                            <div id="min-humidity-row" hidden>
+                                <div class="slider-label">
+                                    <label for="min-humidity"
+                                        >Minimum humidity</label
+                                    ><output for="min-humidity">0%</output>
+                                </div>
+                                <!-- the server requires a value below 95% -->
+                                <input
+                                    type="range"
+                                    id="min-humidity"
+                                    min="0"
+                                    max="94"
+                                    value="0"
+                                />
+                            </div>
+                            <x-schedule-list
+                                id="mist-schedule"
+                            ></x-schedule-list>
+                        </div>
+                        <div class="card fan">
+                            <h3>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-fan" /></svg
+                                >Fan
+                            </h3>
+                            <x-schedule-list
+                                id="fan-schedule"
+                            ></x-schedule-list>
+                        </div>
+                    </fieldset>
+                </section>
+                <section>
+                    <h2>Settings</h2>
+                    <fieldset id="settings" disabled>
+                        <div class="card">
+                            <label class="field">
+                                <span>Time zone</span>
+                                <select id="timezone"></select>
+                            </label>
+                        </div>
+                        <details class="card" id="network">
+                            <summary>Wi-Fi and hostname</summary>
+                            <form id="settings-form">
+                                <div>
+                                    <label class="field"
+                                        ><span>Hostname</span
+                                        ><input
+                                            type="text"
+                                            id="hostname"
+                                            placeholder="oasis"
+                                            maxlength="30"
+                                            autocapitalize="off"
+                                            autocorrect="off"
+                                            autocomplete="off"
+                                            spellcheck="false"
+                                    /></label>
+                                    <p class="note">
+                                        Address on your network:
+                                        <span id="address-preview"></span>
+                                    </p>
+                                </div>
+                                <label class="field"
+                                    ><span>Wi-Fi network name</span
+                                    ><input
+                                        type="text"
+                                        id="ssid"
+                                        maxlength="32"
+                                        autocapitalize="off"
+                                        autocorrect="off"
+                                        autocomplete="off"
+                                        spellcheck="false"
+                                /></label>
+                                <div class="field-row">
+                                    <label class="field"
+                                        ><span>Wi-Fi password</span
+                                        ><input
+                                            type="password"
+                                            id="password"
+                                            maxlength="64"
+                                            autocapitalize="off"
+                                            autocorrect="off"
+                                            autocomplete="off"
+                                            spellcheck="false"
+                                    /></label>
+                                    <button type="button" id="toggle-password">
+                                        Show
+                                    </button>
+                                </div>
+                                <button type="submit" class="primary wide">
+                                    Save and connect
+                                </button>
+                                <p
+                                    class="note"
+                                    id="settings-result"
+                                    role="status"
+                                    hidden
+                                ></p>
+                            </form>
+                        </details>
+                    </fieldset>
+                </section>
             </div>
+        </main>
+        <div id="toast" role="alert" hidden></div>
 
-            <div class="card-sub-section">
-                <h3>Fans</h3>
-                <hr />
-                <x-schedule-list id="fan-schedule-list"></x-schedule-list>
-            </div>
-        </div>
+        <script>
+            const POLL_INTERVAL_MS = 5000;
+            const REQUEST_TIMEOUT_MS = 8000;
+            // How long after a user change to ignore polled actuator values
+            const CONTROL_GRACE_MS = 2000;
+            const LIGHT_THROTTLE_MS = 200;
+            // Groups quick edits into one save, since each one writes to flash
+            const SAVE_DEBOUNCE_MS = 600;
+            const OVERRIDE_DURATION_SECS = 30;
 
-        <h2>Settings</h2>
-        <div class="card">
-            <form id="timezone-form">
-                <div>
-                    <label for="timezone">Time Zone:</label>
-                    <select id="timezone">
-                        <option value="">Default (America/Los_Angeles)</option>
-                    </select>
-                </div>
-            </form>
-            <p class="card-footnote">
-                Schedules are evaluated in this time zone.
-            </p>
-        </div>
-        <div class="card">
-            <form id="wifi-form">
-                <div>
-                    <label for="hostname">Hostname:</label>
-                    <input
-                        type="text"
-                        autocapitalize="off"
-                        autocomplete="off"
-                        id="hostname"
-                        placeholder="oasis"
-                    />
-                </div>
-                <p class="card-footnote">
-                    The terrarium will be accessible on the network at
-                    "http://&lt;hostname&gt;.local"
-                </p>
-                <hr />
-                <div>
-                    <label for="ssid">Network Name:</label>
-                    <input
-                        type="text"
-                        autocapitalize="off"
-                        autocomplete="off"
-                        id="ssid"
-                    />
-                </div>
-                <div>
-                    <label for="password">Password:</label>
-                    <div class="password-wrapper">
-                        <input
-                            type="password"
-                            autocapitalize="off"
-                            autocomplete="off"
-                            id="password"
-                        />
-                        <button type="button" id="toggle-password">Show</button>
-                    </div>
-                </div>
-                <button type="submit">Connect</button>
-            </form>
-        </div>
+            const $ = (id) => document.getElementById(id);
 
-        <script type="text/javascript">
-            const BASE_ADDR = "http://" + window.location.host;
+            const lightSlider = $("lights");
+            const misterCheckbox = $("mister");
+            const fanCheckbox = $("fans");
+            const lightIntensitySlider = $("light-intensity");
+            const lightOnTime = $("light-on-time");
+            const lightOffTime = $("light-off-time");
+            const autoMistCheckbox = $("auto-mist");
+            const minHumiditySlider = $("min-humidity");
+            const mistSchedule = $("mist-schedule");
+            const fanSchedule = $("fan-schedule");
+            const hostnameInput = $("hostname");
+            const ssidInput = $("ssid");
+            const passwordInput = $("password");
 
-            // slider ranges from 0-20 so there are "steps" every 5%.
-            const LIGHT_SLIDER_MAX_VALUE = 20;
-
-            // Rate limiting variables
-            const MAX_RETRIES = 3;
-            const RETRY_DELAY = 3000; // 3 seconds
-            const THROTTLE_DELAY = 200; // 200ms = 5 updates per second
-            const POLLING_INTERVAL = 5000; // 5 seconds
-            const DEBOUNCE_POLL_DELAY = 2000; // Grace period after user interaction
-
-            // DOM Elements
-            //------------------------------------------------------------------
-            const fanCheckbox = document.getElementById("fans");
-            const misterCheckbox = document.getElementById("mister");
-            const lightSlider = document.getElementById("lights");
-            const lightsValueDisplay = document.getElementById(
-                "light-control-value-display",
+            // Block pinch zoom in Safari, which ignores maximum-scale. A pinch
+            // right after a scroll can't be blocked, so when the page is
+            // already zoomed, allow pinching to zoom back out.
+            document.addEventListener(
+                "gesturestart",
+                (e) => {
+                    if (visualViewport.scale < 1.01) e.preventDefault();
+                },
+                { passive: false },
             );
 
-            const mistScheduleList =
-                document.getElementById("mist-schedule-list");
-            const fanScheduleList =
-                document.getElementById("fan-schedule-list");
-
-            const tempDisplay = document.getElementById("temp");
-            const humidDisplay = document.getElementById("humid");
-            const lastUpdated = document.getElementById("last-updated");
-            const errorMessage = document.getElementById("error-message");
-
-            const lightScheduleIntensitySlider = document.getElementById(
-                "light-schedule-intensity",
-            );
-            const lightScheduleValueDisplay = document.getElementById(
-                "light-schedule-value-display",
-            );
-            const lightScheduleOnTimeInput = document.getElementById(
-                "light-schedule-on-time",
-            );
-            const lightScheduleOffTimeInput = document.getElementById(
-                "light-schedule-off-time",
-            );
-
-            const autoMistEnabledCheckbox =
-                document.getElementById("auto-mist-enabled");
-            const mistMinimumHumiditySlider = document.getElementById(
-                "mist-minimum-humidity",
-            );
-            const mistMinimumHumidityValueDisplay = document.getElementById(
-                "mist-minimum-humidity-value-display",
+            // Block double-tap zoom in Safari by canceling the second tap. Controls
+            // don't zoom, and are skipped so that quick taps on them still count.
+            let lastTapTime = 0;
+            document.addEventListener(
+                "touchend",
+                (e) => {
+                    const isDoubleTap = e.timeStamp - lastTapTime < 500;
+                    lastTapTime = e.timeStamp;
+                    if (
+                        isDoubleTap &&
+                        e.cancelable &&
+                        visualViewport.scale < 1.01 &&
+                        !e.target.closest(
+                            "button, input, label, select, summary",
+                        )
+                    ) {
+                        e.preventDefault();
+                    }
+                },
+                { passive: false },
             );
 
-            const wifiForm = document.getElementById("wifi-form");
-            const ssidInput = document.getElementById("ssid");
-            const passwordInput = document.getElementById("password");
-            const hostnameInput = document.getElementById("hostname");
-            const timezoneSelect = document.getElementById("timezone");
-            const togglePasswordButton =
-                document.getElementById("toggle-password");
-
-            // Web Components
+            // Input helpers
             //------------------------------------------------------------------
 
+            // Update the filled part of the track and the percentage label.
+            function renderSlider(slider, percent = Number(slider.value)) {
+                const fill = (100 * slider.value) / slider.max;
+                slider.style.setProperty("--fill", `${fill}%`);
+                document.querySelector(`output[for="${slider.id}"]`).value =
+                    `${Math.round(percent)}%`;
+            }
+
+            // Takes a fraction from 0 to 1.
+            function setSlider(slider, fraction) {
+                slider.value = fraction * 100;
+                renderSlider(slider, fraction * 100);
+            }
+
+            function setField(input, value) {
+                input.value = value;
+                input.lastValid = input.value;
+            }
+
+            // Call @callback on change. Blank or out of range values are
+            // replaced with the previous one, since the server rejects them.
+            function onValidChange(input, callback) {
+                input.addEventListener("change", () => {
+                    if (
+                        input.value === "" ||
+                        input.validity.rangeUnderflow ||
+                        input.validity.rangeOverflow ||
+                        input.validity.badInput
+                    ) {
+                        input.value = input.lastValid;
+                        return;
+                    }
+                    input.lastValid = input.value;
+                    callback();
+                });
+            }
+
+            // Messages
+            //------------------------------------------------------------------
+
+            const toast = $("toast");
+            let toastTimeout = null;
+
+            function showToast(message, isError = false) {
+                toast.textContent = message;
+                toast.classList.toggle("error", isError);
+                toast.hidden = false;
+                clearTimeout(toastTimeout);
+                toastTimeout = setTimeout(
+                    () => (toast.hidden = true),
+                    isError ? 10000 : 1500,
+                );
+            }
+            toast.addEventListener("click", () => (toast.hidden = true));
+
+            function setConnected(connected) {
+                $("connection").textContent = connected
+                    ? "Connected"
+                    : "Reconnecting…";
+                $("connection").classList.toggle("connected", connected);
+                $("controls").disabled = !connected;
+            }
+
+            // Server requests
+            //------------------------------------------------------------------
+
+            // Set when the server replied, but refused the request
+            class RejectedError extends Error {}
+
+            async function request(path, body) {
+                const options = {};
+                if (AbortSignal.timeout) {
+                    options.signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+                }
+                if (body !== undefined) {
+                    options.method = "POST";
+                    options.headers = { "Content-Type": "application/json" };
+                    options.body = JSON.stringify(body);
+                    // let a save finish if the page is being closed
+                    options.keepalive = true;
+                }
+                const response = await fetch(path, options);
+                if (!response.ok) {
+                    const text = await response.text();
+                    throw new RejectedError(text || `error ${response.status}`);
+                }
+                return response;
+            }
+
+            function describeError(error) {
+                return error instanceof RejectedError
+                    ? error.message
+                    : "can't reach the terrarium";
+            }
+
+            let pendingSchedule = null;
+            let savingSchedule = false;
+            let saveTimeout = null;
+
+            function saveSchedule(update) {
+                renderTimeline();
+                pendingSchedule = { ...pendingSchedule, ...update };
+                clearTimeout(saveTimeout);
+                saveTimeout = setTimeout(flushSchedule, SAVE_DEBOUNCE_MS);
+            }
+
+            // Sends one request at a time, so that saves can't arrive out of order.
+            async function flushSchedule() {
+                clearTimeout(saveTimeout);
+                if (savingSchedule || !pendingSchedule) return;
+                savingSchedule = true;
+                let schedule;
+                try {
+                    while (pendingSchedule) {
+                        schedule = pendingSchedule;
+                        pendingSchedule = null;
+                        await request("/config", { schedule });
+                    }
+                    showToast("Saved");
+                } catch (error) {
+                    // The page still shows these edits, so include them in the
+                    // next save.
+                    pendingSchedule = { ...schedule, ...pendingSchedule };
+                    showToast(`Not saved: ${describeError(error)}`, true);
+                }
+                savingSchedule = false;
+            }
+
+            // Schedule components
+            //------------------------------------------------------------------
+
+            const DEFAULT_EVENT = { start_time: "10:00", duration_secs: 30 };
+            const DEFAULT_REPEAT = { n_hours: 1, stop_time: "22:00" };
+
+            // Fires "schedule-changed" when edited or deleted.
             class ScheduleEntry extends HTMLElement {
-                constructor(
-                    data = {
-                        start_time: "10:00",
-                        duration_secs: 30,
-                        repeat: {
-                            n_hours: 1,
-                            stop_time: "22:00",
-                        },
-                    },
-                ) {
+                constructor(event = DEFAULT_EVENT) {
                     super();
-                    this._data = data;
+                    this.event = event;
                 }
 
                 connectedCallback() {
                     this.innerHTML = `
-                <div class="schedule-entry-container">
-                    <div class="schedule-entry-row">
-                        At 
-                        <input type="time" class="schedule-start-input" value=${this._data.start_time}>
-                        , run for <input type="number" class="schedule-duration-input" value=${this._data.duration_secs} style="width: 50px;"></input> seconds.
-                    </div>
-                    <div class="schedule-entry-row">
-                        <input type="checkbox" ${this._data.repeat ? "checked" : ""}></input> <p>Repeat every</p> <input type="number" value=${this._data.repeat ? this._data.repeat.n_hours : 1} class="schedule-interval-input" style="width: 20px;" ${this._data.repeat ? "" : "disabled"}></input> <p>hours until</p> <input type="time" class="schedule-stop-input" value=${this._data.repeat ? this._data.repeat.stop_time : "22:00"} ${this._data.repeat ? "" : "disabled"}></input>
-                    </div>
-                </div>
-                <button class="delete-button">Delete</button>
-            `;
-                    this.deleteButton = this.querySelector(".delete-button");
-                    this.startTimeField = this.querySelector(
-                        ".schedule-start-input",
-                    );
-                    this.durationField = this.querySelector(
-                        ".schedule-duration-input",
-                    );
-                    this.repeatCheckbox = this.querySelector(
-                        "input[type='checkbox']",
-                    );
-                    this.intervalField = this.querySelector(
-                        ".schedule-interval-input",
-                    );
-                    this.stopTimeField = this.querySelector(
-                        ".schedule-stop-input",
+                        <div class="field-row">
+                            <label class="field">
+                                <span>Start at</span>
+                                <input type="time" name="start">
+                            </label>
+                            <label class="field">
+                                <span>Run for (sec)</span>
+                                <input type="number" name="duration" min="1" max="86400" inputmode="numeric">
+                            </label>
+                            <button type="button" class="delete-button" aria-label="Delete">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+                            </button>
+                        </div>
+                        <label class="row">
+                            Repeat
+                            <input type="checkbox" name="repeat">
+                        </label>
+                        <div class="field-row" data-repeat-fields>
+                            <label class="field">
+                                <span>Every (hours)</span>
+                                <input type="number" name="interval" min="1" max="24" inputmode="numeric">
+                            </label>
+                            <label class="field">
+                                <span>Until</span>
+                                <input type="time" name="stop">
+                            </label>
+                        </div>`;
+
+                    const input = (name) =>
+                        this.querySelector(`input[name="${name}"]`);
+                    this.start = input("start");
+                    this.duration = input("duration");
+                    this.repeat = input("repeat");
+                    this.interval = input("interval");
+                    this.stop = input("stop");
+                    const repeatFields = this.querySelector(
+                        "[data-repeat-fields]",
                     );
 
-                    this.deleteButton.addEventListener("click", () => {
-                        this.remove();
-                        this.emitChangeEvent();
-                    });
+                    const repeat = this.event.repeat || DEFAULT_REPEAT;
+                    setField(this.start, this.event.start_time);
+                    setField(this.duration, this.event.duration_secs);
+                    setField(this.interval, repeat.n_hours);
+                    setField(this.stop, repeat.stop_time);
+                    this.repeat.checked = Boolean(this.event.repeat);
+                    repeatFields.hidden = !this.repeat.checked;
 
-                    this.repeatCheckbox.addEventListener("change", () => {
-                        const repeat = this.repeatCheckbox.checked;
-                        this.intervalField.disabled = !repeat;
-                        this.stopTimeField.disabled = !repeat;
-                        this.emitChangeEvent();
-                    });
-
+                    const changed = () =>
+                        this.dispatchEvent(new Event("schedule-changed"));
                     [
-                        this.startTimeField,
-                        this.durationField,
-                        this.intervalField,
-                        this.stopTimeField,
-                    ].forEach((field) => {
-                        field.addEventListener("change", () =>
-                            this.emitChangeEvent(),
-                        );
+                        this.start,
+                        this.duration,
+                        this.interval,
+                        this.stop,
+                    ].forEach((field) => onValidChange(field, changed));
+                    this.repeat.addEventListener("change", () => {
+                        repeatFields.hidden = !this.repeat.checked;
+                        changed();
                     });
+                    this.querySelector(".delete-button").addEventListener(
+                        "click",
+                        () => {
+                            this.remove();
+                            changed();
+                        },
+                    );
                 }
 
-                emitChangeEvent() {
-                    let event = new CustomEvent("x-schedule-entry-changed", {
-                        bubbles: true,
-                        cancelable: true,
-                    });
-                    return this.dispatchEvent(event);
-                }
-
-                buildEntryData() {
-                    let entry = {
-                        start_time: this.startTimeField.value,
-                        duration_secs: parseInt(this.durationField.value),
+                get value() {
+                    const event = {
+                        start_time: this.start.value,
+                        duration_secs: parseInt(this.duration.value),
                     };
-                    if (this.repeatCheckbox.checked) {
-                        entry.repeat = {
-                            n_hours: parseInt(this.intervalField.value),
-                            stop_time: this.stopTimeField.value,
+                    if (this.repeat.checked) {
+                        event.repeat = {
+                            n_hours: parseInt(this.interval.value),
+                            stop_time: this.stop.value,
                         };
                     }
-                    return entry;
+                    return event;
                 }
             }
             customElements.define("x-schedule-entry", ScheduleEntry);
 
+            // Editable list of events. Fires "schedule-changed" on any edit.
             class ScheduleList extends HTMLElement {
-                constructor() {
-                    super();
-                }
-
                 connectedCallback() {
                     this.innerHTML = `
-                        <div class="schedule-list-container">
-                            <x-schedule-entry></x-schedule-entry>
-                        </div>
-                        <button class="add-button">Add</button>
-                    `;
-                    this.container = this.querySelector(
-                        ".schedule-list-container",
-                    );
-                    this.addButton = this.querySelector(".add-button");
-                    this.addButton.addEventListener("click", () => {
-                        this._addEntry();
-                    });
-                }
-
-                _addEntry(data) {
-                    let newEntry = new ScheduleEntry(data);
-                    newEntry.addEventListener(
-                        "x-schedule-entry-changed",
+                        <div class="schedule-entries"></div>
+                        <button type="button" class="wide">Add time</button>`;
+                    this.entries = this.querySelector(".schedule-entries");
+                    this.querySelector("button").addEventListener(
+                        "click",
                         () => {
-                            this.emitChangeEvent();
+                            this.addEntry();
+                            this.changed();
                         },
                     );
-                    this.container.appendChild(newEntry);
                 }
 
-                buildScheduleData() {
-                    let data = [];
-                    this.querySelectorAll("x-schedule-entry").forEach(
-                        (entry) => {
-                            data.push(entry.buildEntryData());
-                        },
+                changed() {
+                    this.dispatchEvent(new Event("schedule-changed"));
+                }
+
+                addEntry(event) {
+                    const entry = new ScheduleEntry(event);
+                    entry.addEventListener("schedule-changed", () =>
+                        this.changed(),
                     );
-                    return data;
+                    this.entries.appendChild(entry);
                 }
 
-                setScheduleData(dataArray) {
-                    // clear out old entries
-                    this.querySelectorAll("x-schedule-entry").forEach(
-                        (entry) => {
-                            entry.remove();
-                        },
-                    );
-
-                    dataArray.forEach((entryData) => {
-                        this._addEntry(entryData);
-                    });
+                get value() {
+                    return [...this.entries.children].map((e) => e.value);
                 }
 
-                emitChangeEvent() {
-                    let event = new CustomEvent("x-schedule-list-changed", {
-                        bubbles: true,
-                        cancelable: true,
-                    });
-                    return this.dispatchEvent(event);
+                set value(events) {
+                    this.entries.replaceChildren();
+                    events.forEach((event) => this.addEntry(event));
                 }
             }
             customElements.define("x-schedule-list", ScheduleList);
 
-            // State tracking
-            let connectionFailed = false;
-            let retryCount = 0;
-            let lastLightUpdateTime = 0;
-            let lightUpdateTimeout = null;
-            // Local state tracking to prevent update issues
-            let localState = {
-                fans: false,
-                mist: false,
-                lights: 0,
-            };
-            // Polling control
-            let pollingInterval = null;
-            let lastUserInteraction = 0;
-            let pollingSuspended = false;
-
-            // Oasis API Interaction
-            //------------------------------------------------------------------
-            async function updateConfig(cfg_update) {
-                console.log(
-                    "Posting update to /config: " + JSON.stringify(cfg_update),
-                );
-                try {
-                    const response = await fetch(`${BASE_ADDR}/config`, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify(cfg_update),
-                    });
-                    if (!response.ok) {
-                        const response_text = await response.text();
-                        const msg = `Config update failed with status: ${response.status}, msg: ${response_text}`;
-                        throw new Error(msg);
-                    }
-
-                    hideError();
-                } catch (error) {
-                    console.error("updateConfig failed:", error);
-                    showError(error.message);
-                }
-            }
-
-            // Send control commands for lights, fans, or mister
-            async function control(name, value) {
-                try {
-                    updateLocalState(name, value);
-                    suspendPolling();
-
-                    const response = await fetch(`${BASE_ADDR}/control`, {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                            updates: [
-                                {
-                                    actuator: name,
-                                    value: value,
-                                    duration_secs: 30.0,
-                                },
-                            ],
-                        }),
-                    });
-
-                    if (!response.ok) {
-                        const response_text = await response.text();
-                        const msg = `Control request failed with status: ${response.status}, msg: ${response_text}`;
-                        throw new Error(msg);
-                    }
-
-                    // Hide any previous error messages on successful control
-                    hideError();
-                } catch (error) {
-                    showError(`Failed to update ${name}: ${error.message}`);
-                }
-            }
-
-            // Event Handlers
+            // Temporary controls
             //------------------------------------------------------------------
 
-            // toggle password visibility
-            togglePasswordButton.addEventListener("click", function () {
-                const type =
-                    passwordInput.getAttribute("type") === "password"
-                        ? "text"
-                        : "password";
-                passwordInput.setAttribute("type", type);
-                this.textContent = type === "password" ? "Show" : "Hide";
-            });
+            let lastControlTime = 0;
+            let lastLightTime = 0;
+            let lightTimeout = null;
+            let overrideEnd = 0;
 
-            wifiForm.addEventListener("submit", async function (e) {
-                e.preventDefault();
-                const ssid = ssidInput.value;
-                const password = passwordInput.value;
-                const hostname = hostnameInput.value;
-
-                let cfg_update = {};
-                cfg_update.name = hostname == "" ? null : hostname;
-                cfg_update.wifi =
-                    ssid == "" ? null : { ssid: ssid, password: password };
-                updateConfig(cfg_update);
-
-                alert(
-                    "Wifi information updated. The terrarium will reboot and use the newly-configured network. Wait a few moments, connect to the network, then browse to http://" +
-                        hostname +
-                        ".local",
-                );
-            });
-
-            // Populate time zone options from the browser's tz database.
-            for (const tz of Intl.supportedValuesOf("timeZone")) {
-                const option = document.createElement("option");
-                option.value = tz;
-                option.textContent = tz;
-                timezoneSelect.appendChild(option);
+            // Make the drawing in the header match the controls.
+            function renderScene() {
+                const light = Math.sqrt(lightSlider.value / 100);
+                $("scene").style.setProperty("--light", light);
+                $("scene").classList.toggle("misting", misterCheckbox.checked);
             }
-            timezoneSelect.addEventListener("change", () =>
-                updateConfig({
-                    timezone:
-                        timezoneSelect.value == ""
-                            ? null
-                            : timezoneSelect.value,
-                }),
-            );
 
-            // Light temporary controls
-            lightSlider.addEventListener("change", function () {
-                // Force an immediate update when the user releases the slider
-                if (lightUpdateTimeout) {
-                    clearTimeout(lightUpdateTimeout);
+            function renderControlNote() {
+                const secs = Math.ceil((overrideEnd - Date.now()) / 1000);
+                $("control-note").textContent =
+                    secs > 0
+                        ? `Back to the schedule in ${secs} s`
+                        : `Changes last ${OVERRIDE_DURATION_SECS} seconds, then the schedule resumes.`;
+            }
+            setInterval(renderControlNote, 1000);
+
+            async function control(actuator, value) {
+                lastControlTime = Date.now();
+                overrideEnd = lastControlTime + OVERRIDE_DURATION_SECS * 1000;
+                renderScene();
+                renderControlNote();
+                try {
+                    await request("/control", {
+                        updates: [
+                            {
+                                actuator,
+                                value,
+                                duration_secs: OVERRIDE_DURATION_SECS,
+                            },
+                        ],
+                    });
+                } catch (error) {
+                    overrideEnd = 0;
+                    showToast(
+                        `Couldn't change ${actuator}: ${describeError(error)}`,
+                        true,
+                    );
                 }
-                lightChange();
-                lastLightUpdateTime = Date.now();
-            });
-            lightSlider.addEventListener("input", handleLightChange);
-            function lightChange() {
-                control("lights", lightSlider.value / LIGHT_SLIDER_MAX_VALUE);
-                lightsValueDisplay.textContent = lightSlider.value * 5 + "%";
             }
 
-            fanCheckbox.addEventListener("change", () =>
-                control("fans", fanCheckbox.checked),
-            );
+            function sendLights() {
+                clearTimeout(lightTimeout);
+                lastLightTime = Date.now();
+                control("lights", lightSlider.value / 100);
+            }
+
+            // Rate limited while dragging
+            lightSlider.addEventListener("input", () => {
+                renderSlider(lightSlider);
+                renderScene();
+                lastControlTime = Date.now();
+                clearTimeout(lightTimeout);
+                const wait = lastLightTime + LIGHT_THROTTLE_MS - Date.now();
+                lightTimeout = setTimeout(sendLights, Math.max(0, wait));
+            });
+            // Always send the final value on release
+            lightSlider.addEventListener("change", sendLights);
+
             misterCheckbox.addEventListener("change", () =>
                 control("mist", misterCheckbox.checked),
             );
-
-            // Light schedule
-            lightScheduleOffTimeInput.addEventListener(
-                "input",
-                handleLightScheduleChange,
-            );
-            lightScheduleOnTimeInput.addEventListener(
-                "input",
-                handleLightScheduleChange,
-            );
-            lightScheduleIntensitySlider.addEventListener(
-                "change",
-                handleLightScheduleChange,
-            );
-            lightScheduleIntensitySlider.addEventListener("input", function () {
-                lightScheduleValueDisplay.textContent =
-                    lightScheduleIntensitySlider.value * 5 + "%";
-            });
-
-            autoMistEnabledCheckbox.addEventListener("change", async () => {
-                mistMinimumHumiditySlider.disabled =
-                    !autoMistEnabledCheckbox.checked;
-                let cfg_update = {
-                    schedule: {
-                        auto_mist_enabled: autoMistEnabledCheckbox.checked,
-                    },
-                };
-                updateConfig(cfg_update);
-            });
-            mistMinimumHumiditySlider.addEventListener("change", async () => {
-                let cfg_update = {
-                    schedule: {
-                        humidity_setpoint:
-                            parseFloat(mistMinimumHumiditySlider.value) / 100.0,
-                    },
-                };
-                updateConfig(cfg_update);
-            });
-            mistMinimumHumiditySlider.addEventListener("input", async () => {
-                mistMinimumHumidityValueDisplay.textContent =
-                    Math.round(mistMinimumHumiditySlider.value) + "%";
-            });
-
-            mistScheduleList.addEventListener(
-                "x-schedule-list-changed",
-                async () => {
-                    let data = mistScheduleList.buildScheduleData();
-                    let cfg_update = {
-                        schedule: {
-                            mist: data,
-                        },
-                    };
-                    updateConfig(cfg_update);
-                },
-            );
-            fanScheduleList.addEventListener(
-                "x-schedule-list-changed",
-                async () => {
-                    let data = fanScheduleList.buildScheduleData();
-                    let cfg_update = {
-                        schedule: {
-                            fans: data,
-                        },
-                    };
-                    updateConfig(cfg_update);
-                },
+            fanCheckbox.addEventListener("change", () =>
+                control("fans", fanCheckbox.checked),
             );
 
-            // Suspend polling for a short period after user interaction
-            function suspendPolling() {
-                lastUserInteraction = Date.now();
-                pollingSuspended = true;
+            // Schedule
+            //------------------------------------------------------------------
 
-                // Resume polling after the debounce period
-                setTimeout(() => {
-                    pollingSuspended = false;
-                }, DEBOUNCE_POLL_DELAY);
+            const DAY_MINS = 24 * 60;
+            // What the firmware uses when no timezone is configured
+            const DEFAULT_TIMEZONE = "America/Los_Angeles";
+            const DEVICE_TIMEZONE =
+                Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+            const timezoneSelect = $("timezone");
+            let timezone = DEFAULT_TIMEZONE;
+
+            function addTimezones(names) {
+                const existing = new Set(
+                    [...timezoneSelect.options].map((o) => o.value),
+                );
+                names
+                    .filter((name) => !existing.has(name))
+                    .forEach((name) =>
+                        timezoneSelect.add(
+                            new Option(name.replaceAll("_", " "), name),
+                        ),
+                    );
             }
+            addTimezones([
+                ...new Set([
+                    ...(Intl.supportedValuesOf?.("timeZone") ?? []),
+                    DEFAULT_TIMEZONE,
+                    DEVICE_TIMEZONE,
+                    "UTC",
+                ]),
+            ]);
 
-            function shouldSkipPolling() {
-                return pollingSuspended;
-            }
-
-            // Update local state to track current control values
-            function updateLocalState(name, value) {
-                switch (name) {
-                    case "fans":
-                        localState.fans = value;
-                        break;
-                    case "mist":
-                        localState.mist = value;
-                        break;
-                    case "lights":
-                        localState.lights = value;
-                        break;
-                }
-            }
-
-            // Handle light slider changes with rate limiting
-            function handleLightChange() {
-                const now = Date.now();
-                const elapsed = now - lastLightUpdateTime;
-
-                // Clear any pending timeout
-                if (lightUpdateTimeout) {
-                    clearTimeout(lightUpdateTimeout);
-                }
-
-                // If we haven't sent an update recently, send immediately
-                if (elapsed > THROTTLE_DELAY) {
-                    lightChange();
-                    lastLightUpdateTime = now;
-                } else {
-                    // Otherwise, schedule an update after the throttle delay
-                    lightUpdateTimeout = setTimeout(() => {
-                        lightChange();
-                        lastLightUpdateTime = Date.now();
-                    }, THROTTLE_DELAY - elapsed);
-                }
-            }
-
-            // Convert Celsius to Fahrenheit
-            function cToF(c) {
-                return c * 1.8 + 32.0;
-            }
-
-            function getCurrentDateTimeFormatted() {
-                const now = new Date();
-
-                const hours = now.getHours();
-                const minutes = String(now.getMinutes()).padStart(2, "0");
-                const seconds = String(now.getSeconds()).padStart(2, "0");
-                const month = now.toLocaleString("en-US", { month: "short" });
-                const day = now.getDate();
-
-                return `${hours}:${minutes}:${seconds} ${month} ${day}`;
-            }
-
-            /**
-             * Update the UI based on the terrarium state
-             * @param {Object} state - The terrarium state
-             * @param {boolean} preserveControls - Whether to preserve current control states
-             */
-            function applyStateToUi(state, preserveControls = false) {
-                // Update actuator states if not preserving controls
-                if (!preserveControls) {
-                    fanCheckbox.checked = state.actuators.fans;
-                    misterCheckbox.checked = state.actuators.mist;
-                    lightSlider.value =
-                        state.actuators.lights * LIGHT_SLIDER_MAX_VALUE;
-                    lightsValueDisplay.textContent =
-                        Math.round(state.actuators.lights * 100) + "%";
-
-                    // Update our local state tracking
-                    localState.fans = state.actuators.fans;
-                    localState.mist = state.actuators.mist;
-                    localState.lights = state.actuators.lights;
-                }
-
-                // Update sensor readings if available
-                if (state.sensors != null) {
-                    tempDisplay.innerText =
-                        state.sensors.temp.toFixed(1) +
-                        "°C / " +
-                        cToF(state.sensors.temp).toFixed(1) +
-                        "°F";
-                    humidDisplay.innerText =
-                        (state.sensors.humid * 100).toFixed(1) + "%";
-                }
-
-                // Update timestamp
-                lastUpdated.innerText = getCurrentDateTimeFormatted();
-
-                // Enable controls
-                enableControls();
-
-                // Reset connection state
-                connectionFailed = false;
-                retryCount = 0;
-
-                // Hide any previous error
-                hideError();
-            }
-
-            /**
-             * Merge remote state with local state to prevent UI flashing
-             * @param {Object} remoteState - The state from the server
-             * @returns {Object} - Merged state respecting local user changes
-             */
-            function mergeWithLocalState(remoteState) {
-                // Create a deep copy of the remote state
-                const mergedState = JSON.parse(JSON.stringify(remoteState));
-
-                // Check if a user interaction happened recently
-                const recentInteraction =
-                    Date.now() - lastUserInteraction < DEBOUNCE_POLL_DELAY;
-
-                // Only override with local values if there was a recent interaction
-                if (recentInteraction) {
-                    // Override with our local state
-                    mergedState.actuators.fans = localState.fans;
-                    mergedState.actuators.mist = localState.mist;
-                    mergedState.actuators.lights = localState.lights;
-                } else {
-                    // Update local state from remote state
-                    localState.fans = remoteState.actuators.fans;
-                    localState.mist = remoteState.actuators.mist;
-                    localState.lights = remoteState.actuators.lights;
-                }
-
-                return mergedState;
-            }
-
-            function enableControls() {
-                fanCheckbox.disabled = false;
-                misterCheckbox.disabled = false;
-                lightSlider.disabled = false;
-
-                autoMistEnabledCheckbox.disabled = false;
-            }
-
-            function disableControls() {
-                fanCheckbox.disabled = true;
-                misterCheckbox.disabled = true;
-                lightSlider.disabled = true;
-
-                autoMistEnabledCheckbox.disabled = true;
-            }
-
-            function showError(message) {
-                errorMessage.textContent = message;
-                errorMessage.classList.add("visible");
-            }
-
-            function hideError() {
-                errorMessage.textContent = "";
-                errorMessage.classList.remove("visible");
-            }
-
-            function showReconnecting() {
-                errorMessage.innerHTML =
-                    '<span class="reconnecting">Attempting to reconnect...</span>';
-                errorMessage.classList.add("visible");
-            }
-
-            async function handleLightScheduleChange() {
-                let lightsValue =
-                    lightScheduleIntensitySlider.value / LIGHT_SLIDER_MAX_VALUE;
-                lightScheduleValueDisplay.textContent =
-                    Math.round(lightsValue * 100) + "%";
-
-                let cfg_update = {
-                    schedule: {
-                        light_intensity: lightsValue,
-                        lights: {
-                            start: lightScheduleOnTimeInput.value,
-                            stop: lightScheduleOffTimeInput.value,
-                        },
-                    },
-                };
-                updateConfig(cfg_update);
-            }
-
-            /**
-             * Initialize the terrarium UI by fetching the current state
-             * @param {boolean} isPolling - Whether this is a polling update
-             */
-            async function init(isPolling = false) {
-                // Skip polling updates during the debounce period
-                if (isPolling && shouldSkipPolling()) {
-                    return;
-                }
-
+            function setTimezone(name) {
                 try {
-                    const response = await fetch(`${BASE_ADDR}/state`);
-
-                    if (!response.ok) {
-                        throw new Error(
-                            `Server responded with status: ${response.status}`,
-                        );
-                    }
-
-                    const data = await response.json();
-
-                    if (!data) {
-                        throw new Error("Received empty response from server");
-                    }
-
-                    // For polling updates, merge with local state to prevent UI flashing
-                    if (isPolling) {
-                        const mergedState = mergeWithLocalState(data);
-                        applyStateToUi(mergedState);
-                    } else {
-                        // For initial load, use remote state directly
-                        applyStateToUi(data);
-                    }
-                } catch (error) {
-                    connectionFailed = true;
-                    disableControls();
-
-                    if (retryCount < MAX_RETRIES) {
-                        retryCount++;
-                        showReconnecting();
-                        setTimeout(() => init(isPolling), RETRY_DELAY);
-                    } else {
-                        showError(
-                            `Failed to connect to terrarium: ${error.message}. Refresh page to retry.`,
-                        );
-                    }
+                    Intl.DateTimeFormat([], { timeZone: name });
+                } catch {
+                    // the firmware also falls back if the name is invalid
+                    name = DEFAULT_TIMEZONE;
                 }
-
-                // Fetch /config on first init()
-                if (!isPolling) {
-                    let response;
-                    try {
-                        response = await fetch(`${BASE_ADDR}/config`, {
-                            headers: {
-                                Accept: "application/json",
-                            },
-                        });
-                    } catch (error) {
-                        showError(
-                            `Failed to connect to terrarium: ${error.message}. Refresh page to retry.`,
-                        );
-                    }
-                    if (!response.ok) {
-                        throw new Error(
-                            `Server responded with status: ${response.status}`,
-                        );
-                    }
-
-                    const data = await response.json();
-
-                    if (!data) {
-                        throw new Error(
-                            "Received empty /config response from server",
-                        );
-                    }
-
-                    // Update UI with config details
-                    if (data.wifi) {
-                        document.getElementById("ssid").value = data.wifi.ssid;
-                        document.getElementById("password").value =
-                            data.wifi.password;
-                    }
-                    if (data.name) {
-                        document.getElementById("hostname").value = data.name;
-                    }
-                    if (data.timezone) {
-                        // Add the option if the browser doesn't know this tz.
-                        if (
-                            ![...timezoneSelect.options].some(
-                                (o) => o.value == data.timezone,
-                            )
-                        ) {
-                            const option = document.createElement("option");
-                            option.value = data.timezone;
-                            option.textContent = data.timezone;
-                            timezoneSelect.appendChild(option);
-                        }
-                        timezoneSelect.value = data.timezone;
-                    } else {
-                        timezoneSelect.value = "";
-                    }
-                    if (data.schedule) {
-                        autoMistEnabledCheckbox.checked =
-                            data.schedule.auto_mist_enabled;
-                        mistMinimumHumiditySlider.disabled =
-                            !data.schedule.auto_mist_enabled;
-                        if (data.schedule.humidity_setpoint) {
-                            mistMinimumHumiditySlider.value = Math.round(
-                                data.schedule.humidity_setpoint * 100,
-                            );
-                            mistMinimumHumidityValueDisplay.textContent =
-                                Math.round(
-                                    data.schedule.humidity_setpoint * 100,
-                                ) + "%";
-                        }
-
-                        if (data.schedule.light_intensity) {
-                            lightScheduleIntensitySlider.value =
-                                data.schedule.light_intensity *
-                                LIGHT_SLIDER_MAX_VALUE;
-                            lightScheduleValueDisplay.textContent =
-                                Math.round(
-                                    data.schedule.light_intensity * 100,
-                                ) + "%";
-                        }
-                        if (data.schedule.lights) {
-                            lightScheduleOnTimeInput.value =
-                                data.schedule.lights.start;
-                            lightScheduleOffTimeInput.value =
-                                data.schedule.lights.stop;
-                        }
-                        if (data.schedule.mist) {
-                            mistScheduleList.setScheduleData(
-                                data.schedule.mist,
-                            );
-                        }
-                        if (data.schedule.fans) {
-                            fanScheduleList.setScheduleData(data.schedule.fans);
-                        }
-                    }
-                }
+                timezone = name;
+                addTimezones([name]);
+                timezoneSelect.value = name;
+                renderClock();
             }
 
-            // Initialize the application
-            init(false);
-
-            // Set up polling for updates
-            pollingInterval = setInterval(() => {
-                // Only poll if not in a failed state or if we're still trying to reconnect
-                if (!connectionFailed || retryCount < MAX_RETRIES) {
-                    init(true); // Pass true to indicate this is a polling update
+            async function saveTimezone(name) {
+                try {
+                    await request("/config", { timezone: name });
+                    setTimezone(name);
+                    showToast("Saved");
+                } catch (error) {
+                    timezoneSelect.value = timezone;
+                    showToast(`Not saved: ${describeError(error)}`, true);
                 }
-            }, POLLING_INTERVAL);
+            }
+            timezoneSelect.addEventListener("change", () =>
+                saveTimezone(timezoneSelect.value),
+            );
+            $("use-device-timezone").addEventListener("click", () =>
+                saveTimezone(DEVICE_TIMEZONE),
+            );
+
+            function toMinutes(time) {
+                const [hours, minutes] = time.split(":").map(Number);
+                return hours * 60 + minutes;
+            }
+
+            function renderLane(lane, ranges) {
+                lane.replaceChildren(
+                    ...ranges.map(([start, duration]) => {
+                        const bar = document.createElement("i");
+                        bar.style.left = `${(100 * start) / DAY_MINS}%`;
+                        bar.style.width = `${(100 * duration) / DAY_MINS}%`;
+                        return bar;
+                    }),
+                );
+            }
+
+            // All [start, duration] runs of the given events, in minutes
+            function expandEvents(events) {
+                return events.flatMap((event) => {
+                    const start = toMinutes(event.start_time);
+                    const duration = event.duration_secs / 60;
+                    const runs = [[start, duration]];
+                    if (event.repeat?.n_hours > 0) {
+                        const step = event.repeat.n_hours * 60;
+                        const stop = toMinutes(event.repeat.stop_time);
+                        for (let t = start + step; t <= stop; t += step) {
+                            runs.push([t, duration]);
+                        }
+                    }
+                    return runs;
+                });
+            }
+
+            function renderTimeline() {
+                const on = toMinutes(lightOnTime.value);
+                const off = toMinutes(lightOffTime.value);
+                const lit = lightIntensitySlider.value > 0 && off > on;
+                renderLane($("lights-lane"), lit ? [[on, off - on]] : []);
+                renderLane($("mist-lane"), expandEvents(mistSchedule.value));
+                renderLane($("fan-lane"), expandEvents(fanSchedule.value));
+            }
+
+            // Uses the terrarium's timezone, which may differ from the phone's.
+            function renderClock() {
+                const now = new Date();
+                const timeIn = (timeZone) =>
+                    now.toLocaleTimeString("en-GB", {
+                        timeZone,
+                        hour: "2-digit",
+                        minute: "2-digit",
+                    });
+                const time = timeIn(timezone);
+                const position = (100 * toMinutes(time)) / DAY_MINS;
+                $("now").style.left = `${position}%`;
+                $("now").hidden = false;
+                const label = now.toLocaleTimeString([], {
+                    timeZone: timezone,
+                    hour: "numeric",
+                    minute: "2-digit",
+                });
+                $("clock").value = `Now ${label}`;
+
+                // Compare times, not names, since zones have aliases.
+                $("timezone-notice").hidden = time === timeIn(DEVICE_TIMEZONE);
+                $("timezone-notice-text").textContent =
+                    `The terrarium thinks it's ${label}, which doesn't match this device.`;
+            }
+
+            [0, 6, 12, 18].forEach((hour) => {
+                const label = document.createElement("span");
+                label.textContent = new Date(
+                    2000,
+                    0,
+                    1,
+                    hour,
+                ).toLocaleTimeString([], { hour: "numeric" });
+                $("hours").append(label);
+            });
+
+            function saveLightSchedule() {
+                saveSchedule({
+                    light_intensity: lightIntensitySlider.value / 100,
+                    lights: {
+                        start: lightOnTime.value,
+                        stop: lightOffTime.value,
+                    },
+                });
+            }
+            lightIntensitySlider.addEventListener("input", () =>
+                renderSlider(lightIntensitySlider),
+            );
+            lightIntensitySlider.addEventListener("change", saveLightSchedule);
+            onValidChange(lightOnTime, saveLightSchedule);
+            onValidChange(lightOffTime, saveLightSchedule);
+
+            function saveAutoMist() {
+                saveSchedule({
+                    auto_mist_enabled: autoMistCheckbox.checked,
+                    humidity_setpoint: minHumiditySlider.value / 100,
+                });
+            }
+            autoMistCheckbox.addEventListener("change", () => {
+                $("min-humidity-row").hidden = !autoMistCheckbox.checked;
+                saveAutoMist();
+            });
+            minHumiditySlider.addEventListener("input", () =>
+                renderSlider(minHumiditySlider),
+            );
+            minHumiditySlider.addEventListener("change", saveAutoMist);
+
+            mistSchedule.addEventListener("schedule-changed", () =>
+                saveSchedule({ mist: mistSchedule.value }),
+            );
+            fanSchedule.addEventListener("schedule-changed", () =>
+                saveSchedule({ fans: fanSchedule.value }),
+            );
+
+            // Settings
+            //------------------------------------------------------------------
+
+            function terrariumAddress() {
+                return `http://${hostnameInput.value || "oasis"}.local`;
+            }
+
+            function renderAddress() {
+                $("address-preview").textContent = terrariumAddress();
+            }
+            hostnameInput.addEventListener("input", renderAddress);
+
+            $("toggle-password").addEventListener("click", (e) => {
+                const show = passwordInput.type === "password";
+                passwordInput.type = show ? "text" : "password";
+                e.target.textContent = show ? "Hide" : "Show";
+            });
+
+            $("settings-form").addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const ssid = ssidInput.value;
+                const result = $("settings-result");
+                result.hidden = true;
+                try {
+                    await request("/config", {
+                        name: hostnameInput.value || null,
+                        wifi: ssid
+                            ? { ssid, password: passwordInput.value }
+                            : null,
+                    });
+                } catch (error) {
+                    // The terrarium may drop off the network before replying,
+                    // so only a rejection is certain to be a failure.
+                    if (error instanceof RejectedError) {
+                        showToast(`Not saved: ${error.message}`, true);
+                        return;
+                    }
+                }
+                result.textContent = ssid
+                    ? `The terrarium is connecting to "${ssid}". Wait a few moments, join that network, then go to ${terrariumAddress()}`
+                    : "The terrarium is starting its own Wi-Fi network. Join it to reconnect.";
+                result.hidden = false;
+            });
+
+            // Loading and polling
+            //------------------------------------------------------------------
+
+            function renderState(state, requestTime) {
+                // Don't undo a change that the user just made
+                if (requestTime - lastControlTime > CONTROL_GRACE_MS) {
+                    setSlider(lightSlider, state.actuators.lights);
+                    misterCheckbox.checked = state.actuators.mist;
+                    fanCheckbox.checked = state.actuators.fans;
+                    renderScene();
+                }
+
+                const sensors = state.sensors;
+                $("temp-c").textContent = sensors
+                    ? `${sensors.temp.toFixed(1)}°C`
+                    : "–";
+                $("temp-f").textContent = sensors
+                    ? `${(sensors.temp * 1.8 + 32).toFixed(1)}°F`
+                    : "";
+                $("humid").textContent = sensors
+                    ? `${(sensors.humid * 100).toFixed(1)}%`
+                    : "–";
+                $("last-updated").textContent =
+                    `Updated ${new Date().toLocaleTimeString()}`;
+            }
+
+            function renderConfig(config) {
+                hostnameInput.value = config.name || "";
+                ssidInput.value = config.wifi?.ssid || "";
+                passwordInput.value = config.wifi?.password || "";
+                renderAddress();
+
+                const schedule = config.schedule;
+                setSlider(lightIntensitySlider, schedule?.light_intensity ?? 0);
+                setField(lightOnTime, schedule?.lights?.start ?? "10:00");
+                setField(lightOffTime, schedule?.lights?.stop ?? "22:00");
+                autoMistCheckbox.checked = schedule?.auto_mist_enabled ?? false;
+                $("min-humidity-row").hidden = !autoMistCheckbox.checked;
+                setSlider(minHumiditySlider, schedule?.humidity_setpoint ?? 0);
+                mistSchedule.value = schedule?.mist ?? [];
+                fanSchedule.value = schedule?.fans ?? [];
+                setTimezone(config.timezone || DEFAULT_TIMEZONE);
+                renderTimeline();
+                // needed for first time setup
+                $("network").open = !config.wifi;
+            }
+
+            let configLoaded = false;
+            let polling = false;
+            let pollTimeout = null;
+
+            // Retries forever, so the page recovers when the terrarium or the
+            // phone comes back online.
+            async function poll() {
+                if (polling) return;
+                polling = true;
+                clearTimeout(pollTimeout);
+                const requestTime = Date.now();
+                try {
+                    const state = await (await request("/state")).json();
+                    renderState(state, requestTime);
+                    if (!configLoaded) {
+                        renderConfig(await (await request("/config")).json());
+                        configLoaded = true;
+                        $("schedule").disabled = false;
+                        $("settings").disabled = false;
+                    }
+                    renderClock();
+                    setConnected(true);
+                } catch (error) {
+                    console.error("Update failed:", error);
+                    setConnected(false);
+                }
+                polling = false;
+                pollTimeout = setTimeout(poll, POLL_INTERVAL_MS);
+            }
+
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) {
+                    flushSchedule();
+                } else {
+                    poll();
+                }
+            });
+
+            renderAddress();
+            renderControlNote();
+            poll();
         </script>
     </body>
 </html>
