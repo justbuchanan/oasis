@@ -181,14 +181,16 @@ drc_ledboard: build/pcb/ledboard/drc_results.txt
 # Rust code
 ################################################################################
 
+# These always run because cargo keeps track of what needs to be rebuilt.
+.PHONY: build/code/firmware build/code/oasis build/code/demoserver
+
 # code that runs on esp32
-# TODO: none of the below rust targets have their inputs fully specified, so you might change something relevant and make will not rebuild the affected output.
-build/code/firmware: code/esp32 code/terralib
+build/code/firmware:
 	@mkdir -p $(@D)
 	cd code/esp32 && cargo build --release --bin oasis
 	cp code/esp32/target/riscv32imc-esp-espidf/release/oasis $@
 
-build/code/binsize_info.txt: build/code/oasis
+build/code/binsize_info.txt: build/code/firmware
 	@mkdir -p $(@D)
 	cd code/esp32 && cargo espflash save-image --partition-table partitions.csv --chip esp32c3 --bin oasis /tmp/out.bin > /tmp/info.txt
 	cp /tmp/info.txt $@
@@ -199,19 +201,19 @@ deploy-to-esp32:
 	cd code/esp32 && cargo run --release --bin oasis
 
 # command-line client
-build/code/oasis: code/client code/terralib
+build/code/oasis:
 	@mkdir -p $(@D)
 	cd code/client && cargo build --release
 	cp code/client/target/release/client $@
 
-build/code/demoserver: code/demoserver code/terralib
+build/code/demoserver:
 	@mkdir -p $(@D)
 	cd code/demoserver && cargo build --release
 	cp code/demoserver/target/release/demoserver $@
 
 # note: esp32 directory is omitted below because `cargo test` would attempt to
-# run the code on an actual esp32, not on the host computer.
-# TODO: this should at least build the esp32 code
+# run the code on an actual esp32, not on the host computer. It still gets built,
+# since it's part of the `code` target.
 .PHONY: test-code
 test-code: code
 	cd code/client && cargo test

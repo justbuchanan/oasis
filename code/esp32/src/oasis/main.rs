@@ -1,16 +1,16 @@
 use embassy_executor::Spawner;
 use embassy_futures::select;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
+use embedded_svc::http::server::Request;
 use embedded_svc::http::{Headers, Method, client::Client as HttpClient};
 use embedded_svc::io::{Read, Write};
 use embedded_svc::utils::io;
 use esp_idf_svc::fs::littlefs::Littlefs;
-use esp_idf_svc::hal::task::block_on;
 use esp_idf_svc::hal::{gpio, peripherals::Peripherals};
 use esp_idf_svc::http::client::EspHttpConnection;
-use esp_idf_svc::http::server::EspHttpServer;
+use esp_idf_svc::http::server::{EspHttpConnection as EspHttpServerConnection, EspHttpServer};
 use esp_idf_svc::io::vfs::MountedLittlefs;
 use esp_idf_svc::mdns;
 use esp_idf_svc::sntp;
@@ -19,12 +19,13 @@ use esp_idf_svc::wifi;
 use esp_idf_svc::wifi::{AsyncWifi, EspWifi};
 use esp_idf_svc::{eventloop::EspSystemEventLoop, nvs::EspDefaultNvsPartition};
 use rand::Rng;
+use serde::{Serialize, de::DeserializeOwned};
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use terralib::cancel_context::CancelContext;
 use terralib::config::{TerrariumConfig, TerrariumConfigUpdate, Update, WifiDetails};
-use terralib::controller::{TerrariumController, spin_lock_mutex, terrarium_controller_main_loop};
+use terralib::controller::{TerrariumController, terrarium_controller_main_loop};
 use terralib::influxdb;
 use terralib::terrarium::{get_terrarium_state, print_terrarium_info};
 use terralib::types::{ActuatorOverrideSet, SensorValues, TerrariumState};
@@ -52,10 +53,10 @@ const INFLUXDB_THREAD_STACK_SIZE: usize = 8192;
 // Timeout for http requests made to influxdb.
 const INFLUXDB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-// this channel sends wifi config changes to the wifi management task, which
-// asynchronously handles connecting and setting up access point mode.
-static WIFI_DETAILS_CHANNEL: Channel<CriticalSectionRawMutex, Option<WifiDetails>, 1> =
-    Channel::new();
+// Sends wifi config changes to the wifi management task, which asynchronously
+// handles connecting and setting up access point mode. If there are several
+// changes before the task gets to them, only the latest one matters.
+static WIFI_DETAILS_SIGNAL: Signal<CriticalSectionRawMutex, Option<WifiDetails>> = Signal::new();
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
@@ -81,18 +82,21 @@ async fn main(spawner: Spawner) {
     log::info!("Mounting littlefs on /oasisdata partition");
     let _mounted_littlefs = mount_data_partition().expect("Mounting data partition");
     let cfg = match read_config_file() {
-        Ok(cfg) => {
-            log::info!("Successfully read config file from nvs");
+        Ok(Some(cfg)) => {
+            log::info!("Successfully read config file");
             cfg
         }
-        Err(err) => {
-            // TODO: differentiate between "not found" and other errors
-            log::warn!("Unable to read config file from nvs: {err}");
-            log::warn!("Using default config");
+        Ok(None) => {
+            log::info!("No config file found, writing the default one to flash memory...");
             let default = TerrariumConfig::new_with_reasonable_defaults();
-            log::info!("Writing default config file to flash memory...");
             write_config_file(&default).expect("Saving config file should succeed");
             default
+        }
+        Err(err) => {
+            // Don't overwrite the file, since it has the user's settings and
+            // may be readable after a reboot or firmware update.
+            log::error!("Unable to read config file, using default config: {err}");
+            TerrariumConfig::new_with_reasonable_defaults()
         }
     };
 
@@ -116,17 +120,15 @@ async fn main(spawner: Spawner) {
     let timer_service = EspTaskTimerService::new().expect("EspTaskTimerService should initialize");
     // note: the nvs partition is used to store wifi calibration data
     let nvs = EspDefaultNvsPartition::take().expect("EspDefaultNvsPartition should initialize");
-    let wifi = Arc::new(Mutex::new(
-        AsyncWifi::wrap(
-            EspWifi::new(peripherals.modem, sys_loop.clone(), Some(nvs))
-                .expect("EspWifi should initialize"),
-            sys_loop,
-            timer_service,
-        )
-        .expect("AsyncWifi should initialize"),
-    ));
+    let wifi = AsyncWifi::wrap(
+        EspWifi::new(peripherals.modem, sys_loop.clone(), Some(nvs))
+            .expect("EspWifi should initialize"),
+        sys_loop,
+        timer_service,
+    )
+    .expect("AsyncWifi should initialize");
 
-    let hostname = cfg.name.clone().unwrap_or("oasis".to_string());
+    let hostname = cfg.hostname().to_string();
     let cfg_wifi_details = cfg.wifi.clone();
 
     let controller = Arc::new(Mutex::new(TerrariumController::new(
@@ -135,34 +137,27 @@ async fn main(spawner: Spawner) {
     )));
 
     // Initialize mdns service to broadcast the terrarium's hostname on the network.
-    let mdns = Arc::new(Mutex::new(
-        mdns::EspMdns::take().expect("EspMdns service should initialize"),
-    ));
-    {
-        let mut mdns = mdns.lock().unwrap();
-        mdns.set_hostname(hostname.as_str())
-            .expect("Setting mdns hostname should succeed");
-        mdns.add_service(
-            /*instance_name*/ None,
-            /*service_type*/
-            "_oasis_terrarium",
-            /*proto*/
-            "_tcp",
-            /*port*/ 80,
-            /*txt*/ &[],
-        )
-        .expect("mdns service registration should succeed");
-    }
+    let mut mdns = mdns::EspMdns::take().expect("EspMdns service should initialize");
+    mdns.set_hostname(&hostname)
+        .expect("Setting mdns hostname should succeed");
+    mdns.add_service(
+        /*instance_name*/ None,
+        /*service_type*/
+        "_oasis_terrarium",
+        /*proto*/
+        "_tcp",
+        /*port*/ 80,
+        /*txt*/ &[],
+    )
+    .expect("mdns service registration should succeed");
+    // The POST /config handler needs mutable access.
+    let mdns = Mutex::new(mdns);
     log::info!("Setup mdns broadcast for '{}'", hostname);
 
     // Initialize SNTP service to determine current time from the ntp servers on
     // the internet.
     let _sntp = sntp::EspSntp::new_default().expect("SNTP Service should initialize");
     log::info!("SNTP initialized");
-
-    // Sleep for a bit to allow ntp to sync and get our system time accurate.
-    // TODO: this makes startup significantly slower and probably isn't necessary.
-    Timer::after(Duration::from_secs(5)).await;
 
     // Setup http server
     let server_configuration = esp_idf_svc::http::server::Configuration {
@@ -186,36 +181,14 @@ async fn main(spawner: Spawner) {
     let ctlref1 = controller.clone();
     http_server
         .fn_handler::<anyhow::Error, _>("/control", Method::Post, move |mut req| {
-            let len = req.content_len().unwrap_or(0) as usize;
-
-            if len > MAX_REQUEST_LEN {
-                req.into_status_response(413)?
-                    .write_all("Request too big".as_bytes())?;
-                return Ok(());
-            }
-
-            let mut buf = vec![0; len];
-            req.read_exact(&mut buf)?;
-
-            let update_data = match serde_json::from_slice::<ActuatorOverrideSet>(&buf) {
-                Err(e) => {
-                    req.into_status_response(413)?
-                        .write_all(format!("json parse error: '{e}'").as_bytes())?;
-                    return Ok(());
-                }
-                Ok(d) => d,
-            };
-
-            match ctlref1.lock().unwrap().handle_control_cmd(&update_data) {
-                Ok(()) => {}
-                Err(err) => {
-                    // TODO: use more specific response codes as needed
-                    req.into_status_response(400)?
-                        .write_all(err.to_string().as_bytes())?;
-                }
-            }
-
-            Ok(())
+            let result = read_json(&mut req).and_then(|cmd: ActuatorOverrideSet| {
+                ctlref1
+                    .lock()
+                    .unwrap()
+                    .handle_control_cmd(&cmd)
+                    .map_err(|err| HttpError::new(400, err))
+            });
+            send_result(req, result)
         })
         .expect("Http handler registration should succeed");
 
@@ -224,18 +197,9 @@ async fn main(spawner: Spawner) {
     let ctlref2 = controller.clone();
     http_server
         .fn_handler::<anyhow::Error, _>("/state", Method::Get, move |req| {
-            let mut resp = req.into_ok_response()?;
-
-            // TODO: this can be done better. write bytes directly to resp
-            // rather than creating a vec then converting.
-            let js = serde_json::json!(get_terrarium_state(
-                &mut *ctlref2.lock().unwrap().terrarium().lock().unwrap()
-            ));
-            let mut bytes: Vec<u8> = Vec::new();
-            serde_json::to_writer(&mut bytes, &js).unwrap();
-            resp.write(bytes.as_slice())?;
-
-            Ok(())
+            let terrarium = ctlref2.lock().unwrap().terrarium();
+            let state = get_terrarium_state(&mut *terrarium.lock().unwrap());
+            send_json(req, &state)
         })
         .expect("Http handler registration should succeed");
 
@@ -243,90 +207,23 @@ async fn main(spawner: Spawner) {
     let ctlref3 = controller.clone();
     http_server
         .fn_handler::<anyhow::Error, _>("/config", Method::Get, move |req| {
-            let mut resp = req.into_ok_response()?;
-
-            let js = serde_json::json!(*ctlref3.lock().unwrap().config());
-            let mut bytes: Vec<u8> = Vec::new();
-            serde_json::to_writer(&mut bytes, &js).unwrap();
-            resp.write(bytes.as_slice())?;
-
-            Ok(())
+            let config = ctlref3.lock().unwrap().config().clone();
+            send_json(req, &config)
         })
         .expect("Http handler registration should succeed");
 
+    // POST "/config" updates the terrarium configuration
     let ctlref4 = controller.clone();
     http_server
         .fn_handler::<anyhow::Error, _>("/config", Method::Post, move |mut req| {
             log::info!("got POST /config");
-            let len = req.content_len().unwrap_or(0) as usize;
-
-            if len > MAX_REQUEST_LEN {
-                log::error!("/config request body too big");
-                req.into_status_response(413)?
-                    .write_all("Request too big".as_bytes())?;
-                return Ok(());
-            }
-
-            let mut buf = vec![0; len];
-            req.read_exact(&mut buf)?;
-
-            let cfg_update = match serde_json::from_slice::<TerrariumConfigUpdate>(&buf) {
-                Ok(d) => d,
-                Err(e) => {
-                    req.into_status_response(413)?
-                        .write_all(format!("json parse error: '{e}'").as_bytes())?;
-                    return Ok(());
-                }
-            };
-
-            // See if hostname or wifi creds changed
-            // TODO: compare values of update.wifi and old config.wifi. It might
-            // be a Set, but with the same value as before.
-            let needs_wifi_reset = cfg_update.wifi != Update::NoChange;
-            let needs_hostname_change = cfg_update.name != Update::NoChange;
-
-            if let Err(err) = ctlref4.lock().unwrap().update_config(&cfg_update) {
-                log::error!("Error updating config: {}", err);
-                req.into_status_response(413)?
-                    .write_all(format!("config update rejected: {err}").as_bytes())?;
-                return Ok(());
-            }
-            write_config_file(ctlref4.lock().unwrap().config())?;
-
-            log::info!("Successfully updated config via /config http");
-
-            if needs_wifi_reset {
-                // send new wifi details to wifi management task
-                block_on(send_wifi_details(
-                    ctlref4.lock().unwrap().config().wifi.clone(),
-                ));
-            }
-            if needs_hostname_change {
-                let hostname = ctlref4
-                    .lock()
-                    .unwrap()
-                    .config()
-                    .name
-                    .clone()
-                    .unwrap_or("oasis".to_string());
-                mdns.lock()
-                    .unwrap()
-                    .set_hostname(&hostname)
-                    .expect("Setting mdns hostname should succeed");
-                log::info!("Successfully updated mdns hostname to '{}'", hostname)
-            }
-
-            Ok(())
+            let result =
+                read_json(&mut req).and_then(|update| update_config(&ctlref4, &mdns, &update));
+            send_result(req, result)
         })
         .expect("Http handler registration should succeed");
 
-    print_terrarium_info(
-        &mut *spin_lock_mutex(&*controller)
-            .await
-            .terrarium()
-            .lock()
-            .unwrap(),
-    );
+    print_terrarium_info(&mut *controller.lock().unwrap().terrarium().lock().unwrap());
 
     // lightning test
     if false {
@@ -337,9 +234,7 @@ async fn main(spawner: Spawner) {
             .lock()
             .unwrap()
             .set_lights(1.0);
-        spawner.must_spawn(effects::lightning(
-            spin_lock_mutex(&*controller).await.terrarium(),
-        ));
+        spawner.must_spawn(effects::lightning(controller.lock().unwrap().terrarium()));
     }
 
     spawner.must_spawn(terrarium_controller_main_loop(controller.clone()));
@@ -357,12 +252,91 @@ async fn main(spawner: Spawner) {
     spawner.must_spawn(wifi_management_task(wifi));
 
     // send initial wifi info based on the config file.
-    block_on(send_wifi_details(cfg_wifi_details));
+    WIFI_DETAILS_SIGNAL.signal(cfg_wifi_details);
 
     // wait forever
     loop {
         Timer::after(Duration::from_secs(100000)).await;
     }
+}
+
+// An error to send back as the response to an http request.
+struct HttpError {
+    status: u16,
+    message: String,
+}
+
+impl HttpError {
+    fn new(status: u16, message: impl std::fmt::Display) -> Self {
+        Self {
+            status,
+            message: message.to_string(),
+        }
+    }
+}
+
+type HttpRequest<'a, 'r> = Request<&'a mut EspHttpServerConnection<'r>>;
+
+fn read_json<T: DeserializeOwned>(req: &mut HttpRequest) -> Result<T, HttpError> {
+    let len = req.content_len().unwrap_or(0) as usize;
+    if len > MAX_REQUEST_LEN {
+        return Err(HttpError::new(413, "Request too big"));
+    }
+
+    let mut buf = vec![0; len];
+    req.read_exact(&mut buf)
+        .map_err(|err| HttpError::new(400, format!("error reading request: {err:?}")))?;
+    serde_json::from_slice(&buf)
+        .map_err(|err| HttpError::new(400, format!("json parse error: '{err}'")))
+}
+
+fn send_json<T: Serialize>(req: HttpRequest, value: &T) -> anyhow::Result<()> {
+    let body = serde_json::to_vec(value)?;
+    req.into_ok_response()?.write_all(&body)?;
+    Ok(())
+}
+
+// Sends an empty response on success, or the error's status and message.
+fn send_result(req: HttpRequest, result: Result<(), HttpError>) -> anyhow::Result<()> {
+    if let Err(err) = result {
+        log::error!("Http request failed ({}): {}", err.status, err.message);
+        req.into_status_response(err.status)?
+            .write_all(err.message.as_bytes())?;
+    }
+    Ok(())
+}
+
+// Applies a config update, saves it, and makes any wifi or hostname changes
+// take effect.
+fn update_config(
+    controller: &Mutex<TerrariumController>,
+    mdns: &Mutex<mdns::EspMdns>,
+    update: &TerrariumConfigUpdate,
+) -> Result<(), HttpError> {
+    // Release the lock before writing to flash, which can be slow, so that it
+    // doesn't hold up the controller loop.
+    let config = {
+        let mut controller = controller.lock().unwrap();
+        controller
+            .update_config(update)
+            .map_err(|err| HttpError::new(400, format!("config update rejected: {err}")))?;
+        controller.config().clone()
+    };
+    write_config_file(&config)
+        .map_err(|err| HttpError::new(500, format!("error saving config: {err}")))?;
+    log::info!("Successfully updated config via /config http");
+
+    if update.name != Update::NoChange {
+        let hostname = config.hostname();
+        match mdns.lock().unwrap().set_hostname(hostname) {
+            Ok(()) => log::info!("Successfully updated mdns hostname to '{hostname}'"),
+            Err(err) => log::error!("Error setting mdns hostname to '{hostname}': {err}"),
+        }
+    }
+    if update.wifi != Update::NoChange {
+        WIFI_DETAILS_SIGNAL.signal(config.wifi);
+    }
+    Ok(())
 }
 
 #[embassy_executor::task]
@@ -382,10 +356,10 @@ async fn reset_button_watcher(
         println!("Reset button pressed!");
 
         // Start breathing leds to indicate that the reset button press was/is registered.
-        spin_lock_mutex(&*controller).await.takeover_lights();
+        controller.lock().unwrap().takeover_lights();
         let breathe_ctx = Arc::new(CancelContext::new());
         spawner.must_spawn(effects::breathe(
-            spin_lock_mutex(&*controller).await.terrarium(),
+            controller.lock().unwrap().terrarium(),
             0.05,
             0.5,
             1_000,
@@ -394,32 +368,26 @@ async fn reset_button_watcher(
 
         // Wait until either 5 seconds has elapsed (then do a reset) or the
         // button is released early (reset is cancelled).
-        match select::select(
+        let result = select::select(
             rst_button.wait_for_rising_edge(),
             Timer::after(Duration::from_secs(5)),
         )
-        .await
-        {
+        .await;
+        breathe_ctx.cancel_and_wait().await;
+        controller.lock().unwrap().release_lights();
+
+        match result {
             select::Either::First(_) => {
-                // button was released early, don't reset
-                // cancel breathe effect
-                breathe_ctx.cancel_and_wait().await;
-                spin_lock_mutex(&*controller).await.release_lights();
                 log::info!("Rst button was released early, not resetting");
             }
             select::Either::Second(_) => {
-                // button was held down for 5 seconds, do a reset
-
-                // cancel breathe effect
-                breathe_ctx.cancel_and_wait().await;
-                spin_lock_mutex(&*controller).await.release_lights();
-                log::info!("Rst button was held down for 10s, resetting...");
+                log::info!("Rst button was held down for 5s, resetting...");
 
                 // do a second "breathe" effect, but blink much faster to
                 // indicate that reset was registered.
                 let breathe_ctx2 = Arc::new(CancelContext::new());
                 spawner.must_spawn(effects::breathe(
-                    spin_lock_mutex(&*controller).await.terrarium(),
+                    controller.lock().unwrap().terrarium(),
                     0.05,
                     0.5,
                     100,
@@ -437,13 +405,6 @@ async fn reset_button_watcher(
             }
         }
     }
-}
-
-// Sends new wifi details to a channel, which get picked up by the wifi
-// management task. This function exists because `await` can't be called from
-// http handlers, which aren't async.
-async fn send_wifi_details(wifi_details: Option<WifiDetails>) {
-    WIFI_DETAILS_CHANNEL.send(wifi_details).await;
 }
 
 // If the given wifi_details is Some, connect to the specified network. If
@@ -488,13 +449,13 @@ async fn try_connect_wifi_with_ap_fallback(
     }
 }
 
-// Subscribe to a channel that passes WifiDetails on each change. Setup an
+// Wait for a signal that passes WifiDetails on each change. Setup an
 // access point or network connection based on them. If connect fails, setup an
 // access point, then periodically retry the connection to the specified
 // network in case it comes back online. As a last resort, restart the esp32 if
 // we have credentials but haven't had a working connection for a long time.
 #[embassy_executor::task]
-async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
+async fn wifi_management_task(mut wifi: AsyncWifi<EspWifi<'static>>) {
     let mut latest_wifi_setup_time = Instant::now();
     let mut latest_wifi_details: Option<WifiDetails> = None;
     // Last time the station connection was verified to be up (associated and
@@ -503,7 +464,7 @@ async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
 
     loop {
         match select::select(
-            WIFI_DETAILS_CHANNEL.receive(),
+            WIFI_DETAILS_SIGNAL.wait(),
             Timer::after(Duration::from_secs(61)),
         )
         .await
@@ -513,34 +474,35 @@ async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
                     "wifi_management_task got new wifi details: {:?}",
                     wifi_details_opt
                 );
+                // The web ui sends the wifi details along with the hostname, so
+                // they often haven't changed.
+                let is_up = match wifi_details_opt {
+                    Some(_) => sta_connection_ok(&wifi),
+                    None => ap_started(&wifi),
+                };
+                if is_up && wifi_details_opt == latest_wifi_details {
+                    log::info!("Wifi details didn't change, nothing to do");
+                    continue;
+                }
                 latest_wifi_details = wifi_details_opt;
 
-                // WifiDetails typically come in on the channel from an http
-                // handler. If we immediately reconfigure wifi, the http
-                // handler won't be able to send a response. Wait a short
-                // period to allow the handler to finish, then re-configure
-                // wifi.
+                // WifiDetails typically come from an http handler. If we
+                // immediately reconfigure wifi, the http handler won't be able
+                // to send a response. Wait a short period to allow the handler
+                // to finish, then re-configure wifi.
                 Timer::after(Duration::from_millis(10)).await;
 
-                let mut wifi = wifi.lock().unwrap();
                 try_connect_wifi_with_ap_fallback(&mut wifi, &latest_wifi_details).await;
                 latest_wifi_setup_time = Instant::now();
                 latest_sta_ok_time = Instant::now();
             }
             select::Either::Second(_) => {
                 if latest_wifi_details.is_some() {
-                    let mut wifi = wifi.lock().unwrap();
                     // "ap mode" means the terrarium is hosting/broadcasting
                     //  it's own wifi network. It does this temporarily if we
                     //  have credentials to connect to another network, but we
                     //  failed to connect.
-                    let in_temporary_ap_mode = match wifi.wifi().driver().is_ap_started() {
-                        Ok(is_ap_started) => is_ap_started,
-                        Err(err) => {
-                            log::error!("Error querying wifi mode: {}", err);
-                            false
-                        }
-                    };
+                    let in_temporary_ap_mode = ap_started(&wifi);
                     if in_temporary_ap_mode {
                         let timeout_elapsed = (Instant::now() - latest_wifi_setup_time)
                             > std::time::Duration::from_secs(5 * 60);
@@ -569,6 +531,14 @@ async fn wifi_management_task(wifi: Arc<Mutex<AsyncWifi<EspWifi<'static>>>>) {
             }
         };
     }
+}
+
+// Returns true if we're hosting our own wifi network.
+fn ap_started(wifi: &AsyncWifi<EspWifi<'static>>) -> bool {
+    wifi.wifi().driver().is_ap_started().unwrap_or_else(|err| {
+        log::error!("Error querying wifi mode: {}", err);
+        false
+    })
 }
 
 // Returns true if we're connected to a wifi network and have an ip address.
@@ -675,10 +645,14 @@ fn mount_data_partition() -> anyhow::Result<MountedLittlefs<Littlefs<u8>>> {
     Ok(mounted_littlefs)
 }
 
-fn read_config_file() -> anyhow::Result<TerrariumConfig> {
-    let file = File::open(CONFIG_FILE_PATH)?;
-    let state: TerrariumConfig = serde_json::from_reader(file)?;
-    Ok(state)
+// Returns None if there is no config file.
+fn read_config_file() -> anyhow::Result<Option<TerrariumConfig>> {
+    let file = match File::open(CONFIG_FILE_PATH) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    Ok(Some(serde_json::from_reader(file)?))
 }
 
 fn delete_config_file() -> anyhow::Result<()> {

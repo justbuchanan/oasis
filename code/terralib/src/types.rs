@@ -1,4 +1,4 @@
-use serde;
+use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Hash, Debug, Copy, Clone)]
@@ -41,11 +41,26 @@ pub enum ActuatorValue {
 
 // Represents a temporary override of a single actuator. For example "set the
 // lights to 0.75 for 60 seconds".
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Debug, Copy, Clone)]
 pub struct ActuatorOverride {
     pub actuator: Actuator,
     pub value: ActuatorValue,
     pub duration_secs: u32,
+}
+
+impl ActuatorOverride {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        match (self.actuator, self.value) {
+            (Actuator::Lights, ActuatorValue::Float(l)) if !(0.0..=1.0).contains(&l) => {
+                Err(anyhow!("Lights value should be between 0 and 1, got {l}"))
+            }
+            (Actuator::Lights, ActuatorValue::Float(_)) => Ok(()),
+            (Actuator::Lights, _) => Err(anyhow!("Expected float for lights")),
+            (Actuator::Mist | Actuator::Fans, ActuatorValue::Bool(_)) => Ok(()),
+            (Actuator::Mist, _) => Err(anyhow!("Expected bool for mist")),
+            (Actuator::Fans, _) => Err(anyhow!("Expected bool for fans")),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]

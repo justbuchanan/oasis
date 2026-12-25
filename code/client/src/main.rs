@@ -3,17 +3,14 @@
 // This program can be used to query the state of the terrarium, configure it's
 // schedule, and control its lights, mist, and fans.
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use clap::{Parser, Subcommand};
 use itertools::Itertools;
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use regex::Regex;
-use reqwest::StatusCode;
-use std::collections::{HashMap, HashSet};
+use reqwest::{Response, StatusCode};
+use std::collections::HashSet;
 use std::env;
-use std::fmt;
-use std::fs::File;
-use std::io::BufReader;
 use std::time::Duration;
 use terralib::config::TerrariumConfigUpdate;
 use terralib::terrarium::print_terrarium_state;
@@ -35,8 +32,12 @@ struct Args {
 enum Commands {
     /// Control the lights, fans, and mister.
     Ctl {
-        #[arg(help = "A list of actuator commands of the form <actuator>@<value>:<duration>")]
-        overrides: Vec<String>,
+        #[arg(
+            help = "A list of actuator commands of the form <actuator>@<value>:<duration>",
+            value_parser = parse_cmd,
+            required = true
+        )]
+        overrides: Vec<ActuatorOverride>,
     },
     /// Get the temperature and humidity of the terrarium, as well as the current state of the lights, fans, and mister.
     State {
@@ -74,54 +75,31 @@ async fn main() -> anyhow::Result<()> {
 
     // The terrarium address can be passed by flag or environment variable. Flag
     // takes precedence. Only required for commands that connect to a specific terrarium.
-    let get_addr = || {
-        args.addr
+    let get_url = |path: &str| {
+        let addr = args
+            .addr
             .clone()
             .or(env::var("OASIS_ADDR").ok())
-            .expect("No address specified. Either pass --addr or set OASIS_ADDR env var.")
+            .context("No address specified. Either pass --addr or set OASIS_ADDR env var.")?;
+        log::info!("Connecting to terrarium at '{addr}'...");
+        anyhow::Ok(format!("http://{addr}{path}"))
     };
+    let client = reqwest::Client::new();
 
     match &args.command {
         Commands::Ctl { overrides } => {
-            let addr = get_addr();
-            log::info!("Connecting to terrarium at '{addr}'...");
-            let client = reqwest::Client::new();
-
-            let cmds: Result<Vec<ControlCommand>, CommandParseError> =
-                overrides.iter().map(|x| parse_cmd(x)).collect();
-            match cmds {
-                Ok(_) => {}
-                Err(ref err) => {
-                    panic!("Error parsing command(s): {err}");
-                }
-            }
-
-            let update_data = create_update_data(&cmds.unwrap());
-            let control_uri = format!("http://{addr}/control");
-            let resp = client.post(control_uri).json(&update_data).send().await?;
-            if resp.status() != StatusCode::OK {
-                return Err(anyhow!("Control failed: {}", resp.text().await?));
-            }
+            let update_data = ActuatorOverrideSet {
+                updates: overrides.clone(),
+            };
+            let request = client.post(get_url("/control")?).json(&update_data);
+            read_response(request.send().await?).await?;
         }
         Commands::State { json } => {
-            let addr = get_addr();
-            log::info!("Connecting to terrarium at '{addr}'...");
-            let client = reqwest::Client::new();
-
-            let state_uri = format!("http://{addr}/state");
-            let resp = client.get(state_uri).send().await?;
-            if resp.status() != StatusCode::OK {
-                return Err(anyhow!(
-                    "Got bad response: {}",
-                    resp.text().await.expect("resp text")
-                ));
-            }
-
-            let text = resp.text().await.unwrap();
+            let text = read_response(client.get(get_url("/state")?).send().await?).await?;
             if *json {
                 println!("{text}");
             } else {
-                let state: TerrariumState = serde_json::from_str(&text).unwrap();
+                let state: TerrariumState = serde_json::from_str(&text)?;
                 println!("Terrarium State:");
                 println!("================");
                 print_terrarium_state(&state);
@@ -131,42 +109,21 @@ async fn main() -> anyhow::Result<()> {
             config_json,
             config_file,
         } => {
-            let addr = get_addr();
-            log::info!("Connecting to terrarium at '{addr}'...");
-            let client = reqwest::Client::new();
-
-            let config_uri = format!("http://{addr}/config");
-            if let Some(cfg) = config_json {
-                let config_data: TerrariumConfigUpdate = serde_json::from_str(cfg)?;
-                let resp = client.post(config_uri).json(&config_data).send().await?;
-                if resp.status() != StatusCode::OK {
-                    return Err(anyhow!(
-                        "Got bad response: {}",
-                        resp.text().await.expect("resp text")
-                    ));
-                }
-            } else if let Some(cfg_file) = config_file {
-                let file = File::open(cfg_file).expect("file read");
-                let reader = BufReader::new(file);
-                let config_data: TerrariumConfigUpdate = serde_json::from_reader(reader)?;
-                let resp = client.post(config_uri).json(&config_data).send().await?;
-                if resp.status() != StatusCode::OK {
-                    return Err(anyhow!(
-                        "Got bad response: {}",
-                        resp.text().await.expect("resp text")
-                    ));
-                }
+            let new_config = match (config_json, config_file) {
+                (Some(json), _) => Some(json.clone()),
+                (None, Some(path)) => Some(
+                    std::fs::read_to_string(path)
+                        .with_context(|| format!("Failed to read '{path}'"))?,
+                ),
+                (None, None) => None,
+            };
+            if let Some(json) = new_config {
+                let update: TerrariumConfigUpdate = serde_json::from_str(&json)?;
+                let request = client.post(get_url("/config")?).json(&update);
+                read_response(request.send().await?).await?;
             } else {
-                let resp = client.get(config_uri).send().await?;
-                if resp.status() != StatusCode::OK {
-                    return Err(anyhow!(
-                        "Got bad response: {}",
-                        resp.text().await.expect("resp text")
-                    ));
-                }
-
-                let text = resp.text().await.unwrap();
-                println!("{text}");
+                let response = client.get(get_url("/config")?).send().await?;
+                println!("{}", read_response(response).await?);
             }
         }
         Commands::Scan { timeout } => {
@@ -238,232 +195,138 @@ struct MdnsInfo {
     hostname: String,
 }
 
-fn create_update_data(cmds: &[ControlCommand]) -> ActuatorOverrideSet {
-    let updates = cmds
-        .iter()
-        .map(|cmd| {
-            let val = if cmd.actuator == Actuator::Mist || cmd.actuator == Actuator::Fans {
-                ActuatorValue::Bool(cmd.value > 0.0)
-            } else {
-                ActuatorValue::Float(cmd.value)
-            };
-            ActuatorOverride {
-                actuator: cmd.actuator,
-                value: val,
-                duration_secs: cmd.duration as u32,
-            }
-        })
-        .collect();
-
-    ActuatorOverrideSet { updates }
-}
-
-#[derive(PartialEq, Debug)]
-struct ControlCommand {
-    actuator: Actuator,
-    value: f32,    // TODO: or bool
-    duration: f32, // in seconds
-}
-
-// TODO: consider using anyhow error instead since all we're doing is recording an error message
-#[derive(PartialEq, Debug)]
-struct CommandParseError {
-    msg: String,
-}
-
-impl CommandParseError {
-    pub fn new(msg: &str) -> Self {
-        Self { msg: msg.into() }
+// Returns the response body, or an error if the terrarium rejected the request.
+async fn read_response(resp: Response) -> anyhow::Result<String> {
+    let status = resp.status();
+    let text = resp.text().await?;
+    if status != StatusCode::OK {
+        return Err(anyhow!("Request failed ({status}): {text}"));
     }
+    Ok(text)
 }
 
-impl fmt::Display for CommandParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.msg)
-    }
-}
+const DEFAULT_DURATION_SECS: u32 = 60;
 
-const DEFAULT_DURATION: f32 = 60.0;
-
-// TODO: mist and fan should be 0 or 1, lights should be in [0, 1]
-fn parse_cmd(cmd: &str) -> Result<ControlCommand, CommandParseError> {
-    if cmd.is_empty() {
-        return Err(CommandParseError::new("Empty command"));
-    }
-
-    let abbrev_map = HashMap::from([
-        ("m", Actuator::Mist),
-        ("l", Actuator::Lights),
-        ("f", Actuator::Fans),
-    ]);
-
+fn parse_cmd(cmd: &str) -> anyhow::Result<ActuatorOverride> {
     let re = Regex::new(
-        r"^(?<abbrev>[a-zA-Z])(@(?<value>[0-9]*(\.[0-9]+)?))?(:(?<duration>[0-9]*(\.[0-9]+)?))?$",
+        r"^(?<abbrev>[a-zA-Z])(@(?<value>[0-9]+(\.[0-9]+)?|\.[0-9]+))?(:(?<duration>[0-9]+(\.[0-9]+)?|\.[0-9]+))?$",
     )
     .unwrap();
-    let caps = match re.captures(cmd) {
-        Some(c) => c,
-        None => {
-            return Err(CommandParseError::new(&format!("Invalid command: '{cmd}'")));
+    let caps = re
+        .captures(cmd)
+        .ok_or_else(|| anyhow!("Invalid command: '{cmd}'"))?;
+
+    let abbrev = &caps["abbrev"];
+    let actuator = match abbrev.to_lowercase().as_str() {
+        "m" => Actuator::Mist,
+        "l" => Actuator::Lights,
+        "f" => Actuator::Fans,
+        _ => return Err(anyhow!("Invalid abbreviation: '{abbrev}'")),
+    };
+
+    let value: f32 = match caps.name("value") {
+        Some(value) => value.as_str().parse()?,
+        // If no explicit value is given, use 1 if abbrev is uppercase, else 0.
+        None if abbrev.chars().all(char::is_uppercase) => 1.0,
+        None => 0.0,
+    };
+    let value = match (actuator, value) {
+        (Actuator::Lights, _) => ActuatorValue::Float(value),
+        (_, 0.0) => ActuatorValue::Bool(false),
+        (_, 1.0) => ActuatorValue::Bool(true),
+        _ => {
+            return Err(anyhow!(
+                "Value for '{abbrev}' should be 0 or 1, got {value}"
+            ));
         }
     };
 
-    let abbrev = caps.name("abbrev").unwrap().as_str();
-    let actuator = match abbrev_map.get(abbrev.to_lowercase().as_str()) {
-        Some(actuator) => *actuator,
-        None => {
-            return Err(CommandParseError::new(&format!(
-                "Invalid abbreviation: '{abbrev}'"
-            )));
-        }
+    let duration_secs = match caps.name("duration") {
+        // The terrarium only takes whole seconds. Round up so that a short
+        // duration doesn't turn into 0.
+        Some(duration) => duration.as_str().parse::<f32>()?.ceil() as u32,
+        None => DEFAULT_DURATION_SECS,
     };
 
-    let value = match caps.name("value") {
-        Some(mstr) => mstr.as_str().parse::<f32>().unwrap_or(0.0),
-        None => {
-            // If no explicit value is given, use 1 if abbrev is uppercase, else
-            // 0.
-            if abbrev.chars().all(|x| x.is_uppercase()) {
-                1.0
-            } else {
-                0.0
-            }
-        }
-    };
-
-    let duration = match caps.name("duration") {
-        Some(mstr) => mstr.as_str().parse::<f32>().unwrap_or(0.0),
-        None => DEFAULT_DURATION,
-    };
-
-    Ok(ControlCommand {
+    let cmd = ActuatorOverride {
         actuator,
         value,
-        duration,
-    })
+        duration_secs,
+    };
+    cmd.validate()?;
+    Ok(cmd)
 }
 
 #[cfg(test)]
-mod parse_cmd {
+mod tests {
     use super::*;
+
+    #[track_caller]
+    fn check(cmd: &str, actuator: Actuator, value: ActuatorValue, duration_secs: u32) {
+        assert_eq!(
+            parse_cmd(cmd).unwrap(),
+            ActuatorOverride {
+                actuator,
+                value,
+                duration_secs,
+            }
+        );
+    }
+
+    #[track_caller]
+    fn check_err(cmd: &str, message: &str) {
+        assert_eq!(parse_cmd(cmd).unwrap_err().to_string(), message);
+    }
 
     #[test]
     fn full_cmd() {
-        assert_eq!(
-            parse_cmd("m@1:2"),
-            Ok(ControlCommand {
-                actuator: Actuator::Mist,
-                value: 1.0,
-                duration: 2.0,
-            })
-        );
+        check("m@1:2", Actuator::Mist, ActuatorValue::Bool(true), 2);
+        check("f@0:2", Actuator::Fans, ActuatorValue::Bool(false), 2);
     }
 
     #[test]
     fn only_duration() {
-        assert_eq!(
-            parse_cmd("m:2"),
-            Ok(ControlCommand {
-                actuator: Actuator::Mist,
-                value: 0.0,
-                duration: 2.0,
-            })
-        );
+        check("m:2", Actuator::Mist, ActuatorValue::Bool(false), 2);
     }
 
     #[test]
     fn only_value() {
-        assert_eq!(
-            parse_cmd("m@1"),
-            Ok(ControlCommand {
-                actuator: Actuator::Mist,
-                value: 1.0,
-                duration: DEFAULT_DURATION,
-            })
+        check(
+            "m@1",
+            Actuator::Mist,
+            ActuatorValue::Bool(true),
+            DEFAULT_DURATION_SECS,
         );
     }
 
     #[test]
     fn uppercase_abbrev() {
-        assert_eq!(
-            parse_cmd("M:2"),
-            Ok(ControlCommand {
-                actuator: Actuator::Mist,
-                value: 1.0,
-                duration: 2.0,
-            })
-        );
+        check("M:2", Actuator::Mist, ActuatorValue::Bool(true), 2);
+        check("L:2", Actuator::Lights, ActuatorValue::Float(1.0), 2);
     }
 
     #[test]
     fn decimals() {
-        assert_eq!(
-            parse_cmd("l@0.5:0.5"),
-            Ok(ControlCommand {
-                actuator: Actuator::Lights,
-                value: 0.5,
-                duration: 0.5,
-            })
-        );
+        check("l@0.5:0.5", Actuator::Lights, ActuatorValue::Float(0.5), 1);
+        check("l@.5:2.0", Actuator::Lights, ActuatorValue::Float(0.5), 2);
     }
 
     #[test]
     fn invalid_abbrev() {
-        assert_eq!(
-            parse_cmd("x:2"),
-            Err(CommandParseError::new("Invalid abbreviation: 'x'")),
-        );
+        check_err("x:2", "Invalid abbreviation: 'x'");
     }
 
     #[test]
     fn invalid_command() {
-        assert_eq!(
-            parse_cmd("abc"),
-            Err(CommandParseError::new("Invalid command: 'abc'"))
-        );
+        for cmd in ["", "abc", "m@", "m:", "m@:2", "l@-1"] {
+            check_err(cmd, &format!("Invalid command: '{cmd}'"));
+        }
     }
-}
-
-#[cfg(test)]
-mod update_data {
-    use super::*;
 
     #[test]
-    fn create() {
-        let cmds = vec![
-            ControlCommand {
-                actuator: Actuator::Mist,
-                value: 1.0,
-                duration: 10.0,
-            },
-            ControlCommand {
-                actuator: Actuator::Lights,
-                value: 0.5,
-                duration: 10.0,
-            },
-        ];
-        let update_data = create_update_data(&cmds);
-        assert_eq!(
-            update_data,
-            ActuatorOverrideSet {
-                updates: vec![
-                    ActuatorOverride {
-                        actuator: Actuator::Mist,
-                        value: ActuatorValue::Bool(true),
-                        duration_secs: 10,
-                    },
-                    ActuatorOverride {
-                        actuator: Actuator::Lights,
-                        value: ActuatorValue::Float(0.5),
-                        duration_secs: 10,
-                    }
-                ],
-            }
-        );
-
-        assert_eq!(
-            serde_json::to_string(&update_data).unwrap(),
-            "{\"updates\":[{\"actuator\":\"mist\",\"value\":true,\"duration_secs\":10},{\"actuator\":\"lights\",\"value\":0.5,\"duration_secs\":10}]}".to_string()
-        );
+    fn invalid_value() {
+        check_err("m@0.5", "Value for 'm' should be 0 or 1, got 0.5");
+        check_err("f@2", "Value for 'f' should be 0 or 1, got 2");
+        check_err("l@1.5", "Lights value should be between 0 and 1, got 1.5");
     }
 }

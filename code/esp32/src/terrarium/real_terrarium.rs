@@ -191,7 +191,6 @@ impl<'a> Terrarium for RealTerrarium<'a> {
 
     fn set_fans(&mut self, on: bool) {
         let level = gpio::Level::from(on);
-        // TODO: handle errors?
         if let Err(err) = self.fan_output.set_level(level) {
             log::error!("Error setting fan level: {err}");
         }

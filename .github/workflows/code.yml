@@ -42,7 +42,6 @@ jobs:
     - name: install ldproxy
       run: cargo install ldproxy
 
-    # TODO: run tests for esp32 code
     - name: compile rust code
       run: make code
     - name: test rust code

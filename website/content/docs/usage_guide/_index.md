@@ -48,7 +48,7 @@ Oasis defaults to having the lights on at 70% power from 10am to 10pm, but you c
 > [!NOTE]
 > The LED lighting in this design is fairly powerful and it's likely that 100% power is too high for many plants. You may need to experiment to determine what the light intensity should be for your setup.
 
-Like the lighting, the mister and fans can be scheduled to run throughout the day.
+Like the lighting, the mister and fans can be scheduled to run throughout the day. Scheduled misting only starts once the terrarium has gotten the current time from the internet.
 
 The schedule runs in US Pacific time by default. If you live elsewhere, change the time zone under "Settings".
 
