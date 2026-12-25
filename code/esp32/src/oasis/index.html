@@ -1317,13 +1317,15 @@
                     : "can't reach the terrarium";
             }
 
-            let pendingSchedule = null;
+            // Unsaved schedule updates by section. Sections are sent separately,
+            // since the server rejects a whole request if any part is invalid.
+            const pendingSaves = new Map();
             let savingSchedule = false;
             let saveTimeout = null;
 
-            function saveSchedule(update) {
+            function saveSchedule(section, update) {
                 renderTimeline();
-                pendingSchedule = { ...pendingSchedule, ...update };
+                pendingSaves.set(section, update);
                 clearTimeout(saveTimeout);
                 saveTimeout = setTimeout(flushSchedule, SAVE_DEBOUNCE_MS);
             }
@@ -1331,23 +1333,33 @@
             // Sends one request at a time, so that saves can't arrive out of order.
             async function flushSchedule() {
                 clearTimeout(saveTimeout);
-                if (savingSchedule || !pendingSchedule) return;
+                saveTimeout = null;
+                if (savingSchedule || !pendingSaves.size) return;
                 savingSchedule = true;
-                let schedule;
-                try {
-                    while (pendingSchedule) {
-                        schedule = pendingSchedule;
-                        pendingSchedule = null;
+                let failure = null;
+                while (pendingSaves.size) {
+                    const [section, schedule] = pendingSaves
+                        .entries()
+                        .next().value;
+                    pendingSaves.delete(section);
+                    try {
                         await request("/config", { schedule });
+                    } catch (error) {
+                        failure = error;
+                        if (error instanceof RejectedError) continue;
+                        // Unreachable. poll() tries again after reconnecting.
+                        if (!pendingSaves.has(section)) {
+                            pendingSaves.set(section, schedule);
+                        }
+                        break;
                     }
-                    showToast("Saved");
-                } catch (error) {
-                    // The page still shows these edits, so include them in the
-                    // next save.
-                    pendingSchedule = { ...schedule, ...pendingSchedule };
-                    showToast(`Not saved: ${describeError(error)}`, true);
                 }
                 savingSchedule = false;
+                if (failure) {
+                    showToast(`Not saved: ${describeError(failure)}`, true);
+                } else {
+                    showToast("Saved");
+                }
             }
 
             // Schedule components
@@ -1703,13 +1715,16 @@
             });
 
             function saveLightSchedule() {
-                saveSchedule({
+                const update = {
                     light_intensity: lightIntensitySlider.value / 100,
-                    lights: {
-                        start: lightOnTime.value,
-                        stop: lightOffTime.value,
-                    },
-                });
+                };
+                const start = lightOnTime.value;
+                const stop = lightOffTime.value;
+                // Both are blank if no light times are configured. Wait for the
+                // second one before saving.
+                if (Boolean(start) !== Boolean(stop)) return;
+                if (start) update.lights = { start, stop };
+                saveSchedule("lights", update);
             }
             lightIntensitySlider.addEventListener("input", () =>
                 renderSlider(lightIntensitySlider),
@@ -1719,7 +1734,7 @@
             onValidChange(lightOffTime, saveLightSchedule);
 
             function saveAutoMist() {
-                saveSchedule({
+                saveSchedule("auto-mist", {
                     auto_mist_enabled: autoMistCheckbox.checked,
                     humidity_setpoint: minHumiditySlider.value / 100,
                 });
@@ -1734,10 +1749,10 @@
             minHumiditySlider.addEventListener("change", saveAutoMist);
 
             mistSchedule.addEventListener("schedule-changed", () =>
-                saveSchedule({ mist: mistSchedule.value }),
+                saveSchedule("mist", { mist: mistSchedule.value }),
             );
             fanSchedule.addEventListener("schedule-changed", () =>
-                saveSchedule({ fans: fanSchedule.value }),
+                saveSchedule("fans", { fans: fanSchedule.value }),
             );
 
             // Settings
@@ -1818,8 +1833,8 @@
 
                 const schedule = config.schedule;
                 setSlider(lightIntensitySlider, schedule?.light_intensity ?? 0);
-                setField(lightOnTime, schedule?.lights?.start ?? "10:00");
-                setField(lightOffTime, schedule?.lights?.stop ?? "22:00");
+                setField(lightOnTime, schedule?.lights?.start ?? "");
+                setField(lightOffTime, schedule?.lights?.stop ?? "");
                 autoMistCheckbox.checked = schedule?.auto_mist_enabled ?? false;
                 $("min-humidity-row").hidden = !autoMistCheckbox.checked;
                 setSlider(minHumiditySlider, schedule?.humidity_setpoint ?? 0);
@@ -1853,6 +1868,8 @@
                     }
                     renderClock();
                     setConnected(true);
+                    // retry failed saves, but leave edits in progress alone
+                    if (!saveTimeout) flushSchedule();
                 } catch (error) {
                     console.error("Update failed:", error);
                     setConnected(false);
