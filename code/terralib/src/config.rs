@@ -11,6 +11,8 @@ pub const MIST_FREQUENCY_DEFAULT_HZ: u32 = 108_000;
 pub const MIST_FREQUENCY_MIN_HZ: u32 = 102_000;
 pub const MIST_FREQUENCY_MAX_HZ: u32 = 114_000;
 
+const DEFAULT_HOSTNAME: &str = "oasis";
+
 pub fn clamp_mist_frequency_hz(hz: u32) -> u32 {
     hz.clamp(MIST_FREQUENCY_MIN_HZ, MIST_FREQUENCY_MAX_HZ)
 }
@@ -29,7 +31,7 @@ pub struct TerrariumConfig {
 impl TerrariumConfig {
     pub fn new_with_reasonable_defaults() -> Self {
         Self {
-            name: Some("oasis".into()),
+            name: Some(DEFAULT_HOSTNAME.into()),
             wifi: None,
             schedule: Some(Schedule::new_with_reasonable_defaults()),
             timezone: None,
@@ -42,6 +44,10 @@ impl TerrariumConfig {
     // validated when it's loaded.
     pub fn mist_frequency_hz(&self) -> u32 {
         clamp_mist_frequency_hz(self.mist_frequency_hz.unwrap_or(MIST_FREQUENCY_DEFAULT_HZ))
+    }
+
+    pub fn hostname(&self) -> &str {
+        self.name.as_deref().unwrap_or(DEFAULT_HOSTNAME)
     }
 }
 
@@ -148,41 +154,14 @@ impl Schedule {
     }
 
     pub fn update(&mut self, update: &ScheduleUpdate) {
-        match &update.lights {
-            Update::Set(lights) => self.lights = Some(lights.clone()),
-            Update::Clear => self.lights = None,
-            Update::NoChange => {}
-        }
-
-        match &update.light_intensity {
-            Update::Set(intensity) => self.light_intensity = Some(*intensity),
-            Update::Clear => self.light_intensity = None,
-            Update::NoChange => {}
-        }
-
-        match &update.fans {
-            Update::Set(fans) => self.fans = fans.clone(),
-            Update::Clear => self.fans = vec![],
-            Update::NoChange => {}
-        }
-
-        match &update.mist {
-            Update::Set(mist) => self.mist = mist.clone(),
-            Update::Clear => self.mist = vec![],
-            Update::NoChange => {}
-        }
-
-        match update.auto_mist_enabled {
-            Update::Set(auto_mist_enabled) => self.auto_mist_enabled = auto_mist_enabled,
-            Update::Clear => self.auto_mist_enabled = false,
-            Update::NoChange => {}
-        }
-
-        match update.humidity_setpoint {
-            Update::Set(humidity_setpoint) => self.humidity_setpoint = Some(humidity_setpoint),
-            Update::Clear => self.humidity_setpoint = None,
-            Update::NoChange => {}
-        }
+        update.lights.apply(&mut self.lights);
+        update.light_intensity.apply(&mut self.light_intensity);
+        update.fans.apply_or_default(&mut self.fans);
+        update.mist.apply_or_default(&mut self.mist);
+        update
+            .auto_mist_enabled
+            .apply_or_default(&mut self.auto_mist_enabled);
+        update.humidity_setpoint.apply(&mut self.humidity_setpoint);
     }
 
     pub fn evaluate(&self, t: Time) -> ActuatorValues {
@@ -301,6 +280,28 @@ impl<T> Update<T> {
     }
 }
 
+impl<T: Clone> Update<T> {
+    pub fn apply(&self, field: &mut Option<T>) {
+        match self {
+            Update::Set(value) => *field = Some(value.clone()),
+            Update::Clear => *field = None,
+            Update::NoChange => {}
+        }
+    }
+
+    // For fields that go back to their default value when cleared.
+    pub fn apply_or_default(&self, field: &mut T)
+    where
+        T: Default,
+    {
+        match self {
+            Update::Set(value) => *field = value.clone(),
+            Update::Clear => *field = T::default(),
+            Update::NoChange => {}
+        }
+    }
+}
+
 // See comment for TerrariumConfigUpdate.
 #[derive(Default, Serialize, Deserialize, PartialEq, Clone, Debug)]
 pub struct ScheduleUpdate {
@@ -330,7 +331,15 @@ impl TerrariumConfigUpdate {
             if name.len() == 0 {
                 return Err(anyhow!("Name can not be empty string"));
             }
-            // TODO: name should be a valid domain name identifier
+            // The name is used as the mdns hostname.
+            if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                || name.starts_with('-')
+                || name.ends_with('-')
+            {
+                return Err(anyhow!(
+                    "Name can only contain letters, numbers, and hyphens, and can't start or end with a hyphen"
+                ));
+            }
         }
         if let Update::Set(wifi) = &self.wifi {
             wifi.validate()?;
@@ -712,6 +721,43 @@ mod config_update {
             mist_frequency_hz: Update::NoChange,
         };
         assert_eq!(upd, upd_expect);
+    }
+
+    #[test]
+    fn apply() {
+        let mut field = Some(1);
+        Update::NoChange.apply(&mut field);
+        assert_eq!(field, Some(1));
+        Update::Set(2).apply(&mut field);
+        assert_eq!(field, Some(2));
+        Update::Clear.apply(&mut field);
+        assert_eq!(field, None);
+
+        let mut field = vec![1];
+        Update::NoChange.apply_or_default(&mut field);
+        assert_eq!(field, vec![1]);
+        Update::Set(vec![2]).apply_or_default(&mut field);
+        assert_eq!(field, vec![2]);
+        Update::Clear.apply_or_default(&mut field);
+        assert!(field.is_empty());
+    }
+
+    #[test]
+    fn validate_name() {
+        let check = |name: &str| {
+            let upd = TerrariumConfigUpdate {
+                name: Update::Set(name.to_string()),
+                ..Default::default()
+            };
+            upd.validate().is_ok()
+        };
+        assert!(check("oasis"));
+        assert!(check("Oasis-2"));
+        assert!(check(&"a".repeat(30)));
+        assert!(!check(&"a".repeat(31)));
+        for name in ["", "my terrarium", "a.b", "a_b", "-a", "a-", "é", "a\0"] {
+            assert!(!check(name), "{name:?} should be rejected");
+        }
     }
 
     #[test]

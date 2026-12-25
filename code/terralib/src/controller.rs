@@ -1,4 +1,4 @@
-use crate::config::{Schedule, TerrariumConfig, TerrariumConfigUpdate, Update};
+use crate::config::{TerrariumConfig, TerrariumConfigUpdate, Update};
 use crate::terrarium::Terrarium;
 use crate::types::{Actuator, ActuatorOverrideSet, ActuatorValue, ActuatorValues};
 use anyhow::anyhow;
@@ -12,10 +12,14 @@ const MAX_OVERRIDE_DURATION_SECS: u32 = 30 * 60;
 
 const DEFAULT_TIMEZONE: &'static str = "America/Los_Angeles";
 
-struct ActuatorOverride {
+// The clock starts at the unix epoch when the terrarium is powered on and is
+// wrong until it syncs over the network. Any time before this (2025-01-01)
+// means that it hasn't synced yet.
+const MIN_VALID_UNIX_TIME_SECS: i64 = 1_735_689_600;
+
+struct ActiveOverride {
     value: ActuatorValue,
-    start: Instant,
-    duration: Duration,
+    end: Instant,
 }
 
 // The TerrariumController manages the terrarium hardware and its configuration
@@ -25,8 +29,7 @@ struct ActuatorOverride {
 pub struct TerrariumController {
     terrarium: Arc<Mutex<dyn Terrarium + Send>>,
     config: TerrariumConfig,
-    active_overrides: HashMap<Actuator, ActuatorOverride>,
-    // TODO: use a mutex for external_light_control?
+    active_overrides: HashMap<Actuator, ActiveOverride>,
     external_light_control: bool,
 }
 
@@ -68,46 +71,21 @@ impl TerrariumController {
         // fail early.
         update.validate()?;
 
-        match &update.name {
-            Update::Set(name) => self.config.name = Some(name.clone()),
-            Update::Clear => self.config.name = None,
-            Update::NoChange => {}
-        };
-
-        match &update.wifi {
-            Update::Set(wifi) => self.config.wifi = Some(wifi.clone()),
-            Update::Clear => self.config.wifi = None,
-            Update::NoChange => {}
-        };
+        update.name.apply(&mut self.config.name);
+        update.wifi.apply(&mut self.config.wifi);
+        update.timezone.apply(&mut self.config.timezone);
+        update.influxdb.apply(&mut self.config.influxdb);
+        update
+            .mist_frequency_hz
+            .apply(&mut self.config.mist_frequency_hz);
 
         match &update.schedule {
-            Update::Set(schedule_update) => {
-                if self.config.schedule.is_none() {
-                    self.config.schedule = Some(Schedule::default());
-                }
-                if let Some(schedule) = &mut self.config.schedule {
-                    schedule.update(schedule_update);
-                }
-            }
+            Update::Set(schedule_update) => self
+                .config
+                .schedule
+                .get_or_insert_default()
+                .update(schedule_update),
             Update::Clear => self.config.schedule = None,
-            Update::NoChange => {}
-        };
-
-        match &update.timezone {
-            Update::Set(timezone) => self.config.timezone = Some(timezone.clone()),
-            Update::Clear => self.config.timezone = None,
-            Update::NoChange => {}
-        }
-
-        match &update.influxdb {
-            Update::Set(influxdb) => self.config.influxdb = Some(influxdb.clone()),
-            Update::Clear => self.config.influxdb = None,
-            Update::NoChange => {}
-        };
-
-        match update.mist_frequency_hz {
-            Update::Set(hz) => self.config.mist_frequency_hz = Some(hz),
-            Update::Clear => self.config.mist_frequency_hz = None,
             Update::NoChange => {}
         };
 
@@ -115,13 +93,25 @@ impl TerrariumController {
     }
 
     pub fn run(&mut self) -> anyhow::Result<()> {
-        let t = self.get_local_time();
+        self.run_at(jiff::Timestamp::now())
+    }
+
+    fn run_at(&mut self, now: jiff::Timestamp) -> anyhow::Result<()> {
+        // Uses the configured timezone if possible, otherwise defaults to US West Coast time.
+        let t = now.to_zoned(self.get_timezone()).time();
 
         let mut act_val = ActuatorValues::default();
 
         if let Some(schedule) = &self.config.schedule {
             // Turn on actuators based on the configured schedule.
             act_val = schedule.evaluate(t);
+
+            // Don't mist at the wrong time of day. Lights and fans still
+            // follow the schedule, so that a terrarium that's never connected
+            // to the internet gets light.
+            if now.as_second() < MIN_VALID_UNIX_TIME_SECS {
+                act_val.mist = false;
+            }
 
             // Automatic misting based on humidity_setpoint
             //
@@ -145,36 +135,16 @@ impl TerrariumController {
             }
         }
 
+        // Remove expired overrides / temporary controls, then use the rest in
+        // place of whatever is configured in the schedule.
         let instant_now = Instant::now();
-
-        // Apply overrides / temporary controls.
-        // If an override is expired, remove it. Otherwise, use its value to
-        // override whatever is configured in the schedule.
-        if let Some(lights_override) = self.active_overrides.get(&Actuator::Lights) {
-            if instant_now - lights_override.start > lights_override.duration {
-                self.active_overrides.remove(&Actuator::Lights);
-            } else if let ActuatorValue::Float(l) = lights_override.value {
-                act_val.lights = l;
-            } else {
-                // PANIC - this shouldn't happen
-            }
-        }
-        if let Some(mist_override) = self.active_overrides.get(&Actuator::Mist) {
-            if instant_now - mist_override.start > mist_override.duration {
-                self.active_overrides.remove(&Actuator::Mist);
-            } else if let ActuatorValue::Bool(m) = mist_override.value {
-                act_val.mist = m;
-            } else {
-                // PANIC - this shouldn't happen
-            }
-        }
-        if let Some(fan_override) = self.active_overrides.get(&Actuator::Fans) {
-            if instant_now - fan_override.start > fan_override.duration {
-                self.active_overrides.remove(&Actuator::Fans);
-            } else if let ActuatorValue::Bool(f) = fan_override.value {
-                act_val.fans = f;
-            } else {
-                // PANIC - this shouldn't happen
+        self.active_overrides.retain(|_, o| instant_now <= o.end);
+        for (actuator, o) in &self.active_overrides {
+            match (actuator, o.value) {
+                (Actuator::Lights, ActuatorValue::Float(l)) => act_val.lights = l,
+                (Actuator::Mist, ActuatorValue::Bool(m)) => act_val.mist = m,
+                (Actuator::Fans, ActuatorValue::Bool(f)) => act_val.fans = f,
+                _ => {} // handle_control_cmd() rejects mismatched types
             }
         }
 
@@ -202,65 +172,24 @@ impl TerrariumController {
             return Err(anyhow!("Empty control request"));
         }
 
+        // Validate everything first so that a rejected command has no effect.
         for ud in &update_data.updates {
-            match ud.actuator {
-                Actuator::Mist => match ud.value {
-                    ActuatorValue::Bool(_) => {
-                        let duration = std::cmp::min(ud.duration_secs, MAX_OVERRIDE_DURATION_SECS);
-                        self.active_overrides.insert(
-                            Actuator::Mist,
-                            ActuatorOverride {
-                                value: ud.value,
-                                duration: Duration::from_secs(duration as u64),
-                                start: Instant::now(),
-                            },
-                        );
-                    }
-                    _ => return Err(anyhow!("Expected bool for mist")),
+            ud.validate()?;
+        }
+
+        let now = Instant::now();
+        for ud in &update_data.updates {
+            let duration_secs = ud.duration_secs.min(MAX_OVERRIDE_DURATION_SECS);
+            self.active_overrides.insert(
+                ud.actuator,
+                ActiveOverride {
+                    value: ud.value,
+                    end: now + Duration::from_secs(duration_secs.into()),
                 },
-                Actuator::Lights => match ud.value {
-                    ActuatorValue::Float(l) => {
-                        let duration = std::cmp::min(ud.duration_secs, MAX_OVERRIDE_DURATION_SECS);
-                        if !(0.0..=1.0).contains(&l) {
-                            return Err(anyhow!(
-                                "Lights value should be in the between 0 and 1, got {}",
-                                l
-                            ));
-                        }
-                        self.active_overrides.insert(
-                            Actuator::Lights,
-                            ActuatorOverride {
-                                value: ud.value,
-                                duration: Duration::from_secs(duration as u64),
-                                start: Instant::now(),
-                            },
-                        );
-                    }
-                    _ => return Err(anyhow!("Expected float for lights")),
-                },
-                Actuator::Fans => match ud.value {
-                    ActuatorValue::Bool(_) => {
-                        let duration = std::cmp::min(ud.duration_secs, MAX_OVERRIDE_DURATION_SECS);
-                        self.active_overrides.insert(
-                            Actuator::Fans,
-                            ActuatorOverride {
-                                value: ud.value,
-                                duration: Duration::from_secs(duration as u64),
-                                start: Instant::now(),
-                            },
-                        );
-                    }
-                    _ => return Err(anyhow!("Expected bool for fan")),
-                },
-            }
+            );
         }
 
         Ok(())
-    }
-
-    // Uses the configured timezone if possible, otherwise defaults to US West Coast time.
-    fn get_local_time(&self) -> jiff::civil::Time {
-        jiff::Timestamp::now().to_zoned(self.get_timezone()).time()
     }
 
     fn get_timezone(&self) -> jiff::tz::TimeZone {
@@ -282,25 +211,12 @@ impl TerrariumController {
     }
 }
 
-// spins until it can get the mutex. If Mutex.lock() is used directly in async code, we can (and do) get deadlocks.
-// TODO: there has to be a better way to do this. Look into NoopRawMutex from embassy.
-pub async fn spin_lock_mutex<T: ?Sized>(
-    mutex: &std::sync::Mutex<T>,
-) -> std::sync::MutexGuard<'_, T> {
-    loop {
-        if let Ok(m) = mutex.try_lock() {
-            return m;
-        }
-        Timer::after(embassy_time::Duration::from_millis(5)).await;
-    }
-}
-
 #[embassy_executor::task]
 pub async fn terrarium_controller_main_loop(controller: Arc<Mutex<TerrariumController>>) {
     loop {
         Timer::after(embassy_time::Duration::from_millis(1)).await;
 
-        if let Err(err) = spin_lock_mutex(&*controller).await.run() {
+        if let Err(err) = controller.lock().unwrap().run() {
             log::error!("Terrarium run() errored with: {err}");
         }
     }
@@ -309,7 +225,7 @@ pub async fn terrarium_controller_main_loop(controller: Arc<Mutex<TerrariumContr
 #[cfg(test)]
 mod controller {
     use super::*;
-    use crate::config::WifiDetails;
+    use crate::config::{Schedule, WifiDetails};
     use crate::terrarium::FakeTerrarium;
     use crate::types::ActuatorOverride;
 
@@ -411,6 +327,85 @@ mod controller {
         let result = ctl.handle_control_cmd(&ud);
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "Expected bool for mist",);
+    }
+
+    #[test]
+    fn rejected_control_cmd_has_no_effect() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
+        let ud = ActuatorOverrideSet {
+            updates: vec![
+                ActuatorOverride {
+                    actuator: Actuator::Mist,
+                    value: ActuatorValue::Bool(true),
+                    duration_secs: 60,
+                },
+                ActuatorOverride {
+                    actuator: Actuator::Lights,
+                    value: ActuatorValue::Float(2.0),
+                    duration_secs: 60,
+                },
+            ],
+        };
+        assert!(ctl.handle_control_cmd(&ud).is_err());
+        ctl.run().unwrap();
+        assert!(!terrarium.lock().unwrap().get_mist());
+    }
+
+    #[test]
+    fn expired_override_is_removed() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
+        let ud = ActuatorOverrideSet {
+            updates: vec![ActuatorOverride {
+                actuator: Actuator::Fans,
+                value: ActuatorValue::Bool(true),
+                duration_secs: 1,
+            }],
+        };
+        ctl.handle_control_cmd(&ud).unwrap();
+        ctl.run().unwrap();
+        assert!(terrarium.lock().unwrap().get_fans());
+
+        ctl.active_overrides.get_mut(&Actuator::Fans).unwrap().end =
+            Instant::now() - Duration::from_millis(1);
+        ctl.run().unwrap();
+        assert!(!terrarium.lock().unwrap().get_fans());
+        assert!(ctl.active_overrides.is_empty());
+    }
+
+    #[test]
+    fn no_scheduled_mist_until_clock_is_set() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let mut ctl = TerrariumController::new(
+            terrarium.clone(),
+            TerrariumConfig::new_with_reasonable_defaults(),
+        );
+
+        // The epoch is 4pm in the default timezone, when misting is scheduled.
+        ctl.run_at(jiff::Timestamp::UNIX_EPOCH).unwrap();
+        assert!(!terrarium.lock().unwrap().get_mist());
+        assert_eq!(terrarium.lock().unwrap().get_lights(), 0.7);
+
+        // temporary controls still work
+        let ud = ActuatorOverrideSet {
+            updates: vec![ActuatorOverride {
+                actuator: Actuator::Mist,
+                value: ActuatorValue::Bool(true),
+                duration_secs: 60,
+            }],
+        };
+        ctl.handle_control_cmd(&ud).unwrap();
+        ctl.run_at(jiff::Timestamp::UNIX_EPOCH).unwrap();
+        assert!(terrarium.lock().unwrap().get_mist());
+        ctl.active_overrides.clear();
+
+        ctl.run_at("2026-01-15T16:00:10-08:00".parse().unwrap())
+            .unwrap();
+        assert!(terrarium.lock().unwrap().get_mist());
+        ctl.run_at("2026-01-15T17:00:00-08:00".parse().unwrap())
+            .unwrap();
+        assert!(!terrarium.lock().unwrap().get_mist());
     }
 
     #[test]
