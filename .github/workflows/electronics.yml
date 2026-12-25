@@ -7,25 +7,19 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04 # KiCad 10 PPA does not install on 26.04
-    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
     - uses: actions/checkout@v4
       with:
         submodules: true
 
-    - name: add kicad ppa
-      run: |
-        sudo add-apt-repository --yes ppa:kicad/kicad-10.0-releases
-        sudo apt-get update
-    - name: install apt packages
-      uses: awalsh128/cache-apt-pkgs-action@latest
-      with:
-        packages: kicad
+    # The flake pins KiCad, so CI and local builds use the same version.
+    - uses: cachix/install-nix-action@v32
 
     - name: build pcb outputs
-      run: make pcb
+      run: nix develop .#pcb -c make pcb
 
     - name: save artifacts
       uses: actions/upload-artifact@v4

@@ -67,6 +67,22 @@
 
         packages.default = self.packages.${system}.oasis-client;
 
+        # Only what `make pcb` needs, so CI doesn't build the CAD and Rust tools.
+        devShells.pcb =
+          with pkgs;
+          mkShell {
+            buildInputs = [
+              gnumake
+              kicad
+              (python3.withPackages (p: [ p.wxpython ]))
+              zip
+            ];
+            # add pcbnew to python path
+            shellHook = ''
+              export PYTHONPATH="${kicad.base}/${python3.sitePackages}:$PYTHONPATH"
+            '';
+          };
+
         devShells.default =
           with pkgs;
           mkShell {

@@ -9,7 +9,8 @@ Not built or tested yet. The disc values used in the simulation are estimates.
 - `fab.py`: exports `gerbers.zip`, `bom.csv`, and `pos.csv` for JLCPCB.
 
 `make pcb-v2` builds everything into `build/pcb/v2/`. It needs KiCad 10, and the
-`pcb/Fabrication-Toolkit` submodule for its table of part rotations.
+`pcb/Fabrication-Toolkit` submodule for its table of part rotations. `nix develop .#pcb`
+gives a shell with the right versions.
 
 ## Pins
 

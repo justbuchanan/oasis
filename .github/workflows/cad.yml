@@ -18,22 +18,22 @@ jobs:
         python-version: "3.13"
         cache: 'pip'
 
-    # Note: this workflow is for the cad models, but we still need kicad in
-    # order to generate 3d models of the circuit boards.
-    - name: add kicad ppa
-      run: |
-        sudo add-apt-repository --yes ppa:kicad/kicad-9.0-releases
-        sudo apt-get update
     - name: install apt packages
       uses: awalsh128/cache-apt-pkgs-action@latest
       with:
-        packages: make kicad pkg-config fontconfig
+        packages: make pkg-config fontconfig
         version: 1.6
 
     - name: install python deps
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
+
+    # The cad models include the circuit boards, which KiCad exports. The flake
+    # pins its version.
+    - uses: cachix/install-nix-action@v32
+    - name: export circuit board models
+      run: nix develop .#pcb -c make build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
 
     - name: render cad outputs
       run: make cadquery
