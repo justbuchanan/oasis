@@ -1733,6 +1733,9 @@
             onValidChange(lightOnTime, saveLightSchedule);
             onValidChange(lightOffTime, saveLightSchedule);
 
+            // Whether the latest /state had a sensor reading
+            let hasSensor = false;
+
             function saveAutoMist() {
                 saveSchedule("auto-mist", {
                     auto_mist_enabled: autoMistCheckbox.checked,
@@ -1740,6 +1743,14 @@
                 });
             }
             autoMistCheckbox.addEventListener("change", () => {
+                if (autoMistCheckbox.checked && !hasSensor) {
+                    autoMistCheckbox.checked = false;
+                    showToast(
+                        "Can't turn on: no humidity sensor detected",
+                        true,
+                    );
+                    return;
+                }
                 $("min-humidity-row").hidden = !autoMistCheckbox.checked;
                 saveAutoMist();
             });
@@ -1812,6 +1823,7 @@
                 }
 
                 const sensors = state.sensors;
+                hasSensor = Boolean(sensors);
                 $("temp-c").textContent = sensors
                     ? `${sensors.temp.toFixed(1)}°C`
                     : "–";
