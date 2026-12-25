@@ -15,6 +15,3 @@ jupyter
 
 # deps needed for Fabrication Toolkit
 # wxpython
-
-# TODO: remove use of sec() in honeycomb.py, then drop mpmath dep
-mpmath
