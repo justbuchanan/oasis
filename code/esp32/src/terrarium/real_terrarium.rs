@@ -13,7 +13,7 @@
 //
 // !WARNING!
 
-use esp_idf_hal::delay::Delay;
+use esp_idf_hal::delay::{Delay, TickType};
 use esp_idf_hal::gpio;
 use esp_idf_hal::gpio::PinDriver;
 use esp_idf_hal::i2c::*;
@@ -32,13 +32,52 @@ const LED_MAX: f32 = 0.8;
 
 const MISTER_FREQ: KiloHertz = KiloHertz(108);
 
+// Max time to wait for a single i2c transfer. esp-idf-hal's embedded-hal impls
+// wait forever, which hangs the caller (and anything waiting on its locks) if
+// the bus gets stuck.
+const I2C_TIMEOUT: TickType = TickType::new_millis(100);
+
+// Wraps I2cDriver so that each transfer uses I2C_TIMEOUT instead of blocking
+// forever.
+struct TimeoutI2c<'a>(I2cDriver<'a>);
+
+impl embedded_hal_0_2::blocking::i2c::Read for TimeoutI2c<'_> {
+    type Error = EspError;
+
+    fn read(&mut self, address: u8, buffer: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.read(address, buffer, I2C_TIMEOUT.ticks())
+    }
+}
+
+impl embedded_hal_0_2::blocking::i2c::Write for TimeoutI2c<'_> {
+    type Error = EspError;
+
+    fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.0.write(address, bytes, I2C_TIMEOUT.ticks())
+    }
+}
+
+impl embedded_hal_0_2::blocking::i2c::WriteRead for TimeoutI2c<'_> {
+    type Error = EspError;
+
+    fn write_read(
+        &mut self,
+        address: u8,
+        bytes: &[u8],
+        buffer: &mut [u8],
+    ) -> Result<(), Self::Error> {
+        self.0
+            .write_read(address, bytes, buffer, I2C_TIMEOUT.ticks())
+    }
+}
+
 pub struct RealTerrarium<'a> {
     mist_channel: LedcDriver<'a>,
     led_channel: LedcDriver<'a>,
     // note: when using ledc fade features, get_duty() doesn't return the right thing, so we record it here.
     led_target: f32,
     fan_output: PinDriver<'a, gpio::Gpio3, gpio::Output>,
-    sht30: Sht3x<I2cDriver<'a>>,
+    sht30: Sht3x<TimeoutI2c<'a>>,
     // esp32 on-board temperature sensor.
     temp_sensor_driver: Option<TempSensorDriver<'a>>,
 }
@@ -83,7 +122,7 @@ impl<'a> RealTerrarium<'a> {
             .baudrate(400.kHz().into())
             .timeout(Duration::from_millis(1).into());
         let i2c = I2cDriver::new(i2c, sda, scl, &config)?;
-        let mut sht30 = Sht3x::new(i2c, Address::Low);
+        let mut sht30 = Sht3x::new(TimeoutI2c(i2c), Address::Low);
         match sht30.status(&mut Delay::new(100)) {
             Ok(status) => log::info!("sht30 status raw: {status:?}"),
             Err(err) => log::error!("Error getting sht30 status: {:?}", err),

@@ -183,17 +183,20 @@
             }
 
             /* Wi-Fi Settings Form Styling */
+            #timezone-form div,
             #wifi-form div {
                 display: flex;
                 align-items: center;
                 margin-bottom: 15px; /* Vertical margin for rows */
             }
 
+            #timezone-form label,
             #wifi-form label {
                 flex-basis: 150px; /* Fixed width for labels */
                 margin-right: 10px; /* Space between label and input */
             }
 
+            #timezone-form select,
             #wifi-form input[type="text"],
             #wifi-form input[type="password"] {
                 flex-grow: 1;
@@ -490,6 +493,19 @@
 
         <h2>Settings</h2>
         <div class="card">
+            <form id="timezone-form">
+                <div>
+                    <label for="timezone">Time Zone:</label>
+                    <select id="timezone">
+                        <option value="">Default (America/Los_Angeles)</option>
+                    </select>
+                </div>
+            </form>
+            <p class="card-footnote">
+                Schedules are evaluated in this time zone.
+            </p>
+        </div>
+        <div class="card">
             <form id="wifi-form">
                 <div>
                     <label for="hostname">Hostname:</label>
@@ -589,6 +605,7 @@
             const ssidInput = document.getElementById("ssid");
             const passwordInput = document.getElementById("password");
             const hostnameInput = document.getElementById("hostname");
+            const timezoneSelect = document.getElementById("timezone");
             const togglePasswordButton =
                 document.getElementById("toggle-password");
 
@@ -863,6 +880,22 @@
                         ".local",
                 );
             });
+
+            // Populate time zone options from the browser's tz database.
+            for (const tz of Intl.supportedValuesOf("timeZone")) {
+                const option = document.createElement("option");
+                option.value = tz;
+                option.textContent = tz;
+                timezoneSelect.appendChild(option);
+            }
+            timezoneSelect.addEventListener("change", () =>
+                updateConfig({
+                    timezone:
+                        timezoneSelect.value == ""
+                            ? null
+                            : timezoneSelect.value,
+                }),
+            );
 
             // Light temporary controls
             lightSlider.addEventListener("change", function () {
@@ -1232,6 +1265,22 @@
                     }
                     if (data.name) {
                         document.getElementById("hostname").value = data.name;
+                    }
+                    if (data.timezone) {
+                        // Add the option if the browser doesn't know this tz.
+                        if (
+                            ![...timezoneSelect.options].some(
+                                (o) => o.value == data.timezone,
+                            )
+                        ) {
+                            const option = document.createElement("option");
+                            option.value = data.timezone;
+                            option.textContent = data.timezone;
+                            timezoneSelect.appendChild(option);
+                        }
+                        timezoneSelect.value = data.timezone;
+                    } else {
+                        timezoneSelect.value = "";
                     }
                     if (data.schedule) {
                         autoMistEnabledCheckbox.checked =
