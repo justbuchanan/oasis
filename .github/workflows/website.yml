@@ -27,7 +27,9 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          hugo-version: 'latest'
+          # Pinned because newer versions removed config keys and libsass,
+          # which the site config and the hugo-book theme still use.
+          hugo-version: '0.169.0'
           extended: true
 
       - name: Build Hugo site
