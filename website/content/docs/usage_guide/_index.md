@@ -50,6 +50,8 @@ Oasis defaults to having the lights on at 70% power from 10am to 10pm, but you c
 
 Like the lighting, the mister and fans can be scheduled to run throughout the day.
 
+The schedule runs in US Pacific time by default. If you live elsewhere, change the time zone under "Settings".
+
 ### Temporary Controls
 
 In addition to the automated schedule, the lights, mister, and fans can be controlled on a temporary basis using the controls at the top of the web interface.
