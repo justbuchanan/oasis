@@ -230,12 +230,11 @@ fn parse_cmd(cmd: &str) -> anyhow::Result<ActuatorOverride> {
         None if abbrev.chars().all(char::is_uppercase) => 1.0,
         None => 0.0,
     };
-    let value = match actuator {
-        Actuator::Lights => ActuatorValue::Float(value),
-        Actuator::Mist | Actuator::Fans if value == 0.0 || value == 1.0 => {
-            ActuatorValue::Bool(value == 1.0)
-        }
-        Actuator::Mist | Actuator::Fans => {
+    let value = match (actuator, value) {
+        (Actuator::Lights, _) => ActuatorValue::Float(value),
+        (_, 0.0) => ActuatorValue::Bool(false),
+        (_, 1.0) => ActuatorValue::Bool(true),
+        _ => {
             return Err(anyhow!(
                 "Value for '{abbrev}' should be 0 or 1, got {value}"
             ));

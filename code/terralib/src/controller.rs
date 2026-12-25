@@ -97,7 +97,6 @@ impl TerrariumController {
     }
 
     fn run_at(&mut self, now: jiff::Timestamp) -> anyhow::Result<()> {
-        // Uses the configured timezone if possible, otherwise defaults to US West Coast time.
         let t = now.to_zoned(self.get_timezone()).time();
 
         let mut act_val = ActuatorValues::default();
@@ -164,9 +163,8 @@ impl TerrariumController {
     }
 
     // A control command specifies overrides to apply to the lights, fans,
-    // and/or mister. This function adds ActuatorOverride entries to the
-    // controller's active_overrides list, but they are not actually executed
-    // until the next call to run().
+    // and/or mister. This function adds them to active_overrides, but they are
+    // not actually executed until the next call to run().
     pub fn handle_control_cmd(&mut self, update_data: &ActuatorOverrideSet) -> anyhow::Result<()> {
         if update_data.updates.is_empty() {
             return Err(anyhow!("Empty control request"));
@@ -192,6 +190,7 @@ impl TerrariumController {
         Ok(())
     }
 
+    // Uses the configured timezone if possible, otherwise defaults to US West Coast time.
     fn get_timezone(&self) -> jiff::tz::TimeZone {
         self.config
             .timezone
@@ -228,6 +227,18 @@ mod controller {
     use crate::config::{Schedule, WifiDetails};
     use crate::terrarium::FakeTerrarium;
     use crate::types::ActuatorOverride;
+
+    fn control_cmd(overrides: &[(Actuator, ActuatorValue)]) -> ActuatorOverrideSet {
+        let updates = overrides
+            .iter()
+            .map(|&(actuator, value)| ActuatorOverride {
+                actuator,
+                value,
+                duration_secs: 60,
+            })
+            .collect();
+        ActuatorOverrideSet { updates }
+    }
 
     #[test]
     fn update_config() {
@@ -333,21 +344,11 @@ mod controller {
     fn rejected_control_cmd_has_no_effect() {
         let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
         let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
-        let ud = ActuatorOverrideSet {
-            updates: vec![
-                ActuatorOverride {
-                    actuator: Actuator::Mist,
-                    value: ActuatorValue::Bool(true),
-                    duration_secs: 60,
-                },
-                ActuatorOverride {
-                    actuator: Actuator::Lights,
-                    value: ActuatorValue::Float(2.0),
-                    duration_secs: 60,
-                },
-            ],
-        };
-        assert!(ctl.handle_control_cmd(&ud).is_err());
+        let cmd = control_cmd(&[
+            (Actuator::Mist, ActuatorValue::Bool(true)),
+            (Actuator::Lights, ActuatorValue::Float(2.0)),
+        ]);
+        assert!(ctl.handle_control_cmd(&cmd).is_err());
         ctl.run().unwrap();
         assert!(!terrarium.lock().unwrap().get_mist());
     }
@@ -356,14 +357,8 @@ mod controller {
     fn expired_override_is_removed() {
         let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
         let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
-        let ud = ActuatorOverrideSet {
-            updates: vec![ActuatorOverride {
-                actuator: Actuator::Fans,
-                value: ActuatorValue::Bool(true),
-                duration_secs: 1,
-            }],
-        };
-        ctl.handle_control_cmd(&ud).unwrap();
+        ctl.handle_control_cmd(&control_cmd(&[(Actuator::Fans, ActuatorValue::Bool(true))]))
+            .unwrap();
         ctl.run().unwrap();
         assert!(terrarium.lock().unwrap().get_fans());
 
@@ -388,14 +383,8 @@ mod controller {
         assert_eq!(terrarium.lock().unwrap().get_lights(), 0.7);
 
         // temporary controls still work
-        let ud = ActuatorOverrideSet {
-            updates: vec![ActuatorOverride {
-                actuator: Actuator::Mist,
-                value: ActuatorValue::Bool(true),
-                duration_secs: 60,
-            }],
-        };
-        ctl.handle_control_cmd(&ud).unwrap();
+        ctl.handle_control_cmd(&control_cmd(&[(Actuator::Mist, ActuatorValue::Bool(true))]))
+            .unwrap();
         ctl.run_at(jiff::Timestamp::UNIX_EPOCH).unwrap();
         assert!(terrarium.lock().unwrap().get_mist());
         ctl.active_overrides.clear();

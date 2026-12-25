@@ -186,7 +186,7 @@ async fn main(spawner: Spawner) {
                     .lock()
                     .unwrap()
                     .handle_control_cmd(&cmd)
-                    .map_err(HttpError::bad_request)
+                    .map_err(|err| HttpError::new(400, err))
             });
             send_result(req, result)
         })
@@ -267,17 +267,10 @@ struct HttpError {
 }
 
 impl HttpError {
-    fn bad_request(err: impl std::fmt::Display) -> Self {
+    fn new(status: u16, message: impl std::fmt::Display) -> Self {
         Self {
-            status: 400,
-            message: err.to_string(),
-        }
-    }
-
-    fn internal(err: impl std::fmt::Display) -> Self {
-        Self {
-            status: 500,
-            message: err.to_string(),
+            status,
+            message: message.to_string(),
         }
     }
 }
@@ -287,17 +280,14 @@ type HttpRequest<'a, 'r> = Request<&'a mut EspHttpServerConnection<'r>>;
 fn read_json<T: DeserializeOwned>(req: &mut HttpRequest) -> Result<T, HttpError> {
     let len = req.content_len().unwrap_or(0) as usize;
     if len > MAX_REQUEST_LEN {
-        return Err(HttpError {
-            status: 413,
-            message: "Request too big".to_string(),
-        });
+        return Err(HttpError::new(413, "Request too big"));
     }
 
     let mut buf = vec![0; len];
     req.read_exact(&mut buf)
-        .map_err(|err| HttpError::bad_request(format!("error reading request: {err:?}")))?;
+        .map_err(|err| HttpError::new(400, format!("error reading request: {err:?}")))?;
     serde_json::from_slice(&buf)
-        .map_err(|err| HttpError::bad_request(format!("json parse error: '{err}'")))
+        .map_err(|err| HttpError::new(400, format!("json parse error: '{err}'")))
 }
 
 fn send_json<T: Serialize>(req: HttpRequest, value: &T) -> anyhow::Result<()> {
@@ -323,15 +313,17 @@ fn update_config(
     mdns: &Mutex<mdns::EspMdns>,
     update: &TerrariumConfigUpdate,
 ) -> Result<(), HttpError> {
+    // Release the lock before writing to flash, which can be slow, so that it
+    // doesn't hold up the controller loop.
     let config = {
         let mut controller = controller.lock().unwrap();
         controller
             .update_config(update)
-            .map_err(|err| HttpError::bad_request(format!("config update rejected: {err}")))?;
-        write_config_file(controller.config())
-            .map_err(|err| HttpError::internal(format!("error saving config: {err}")))?;
+            .map_err(|err| HttpError::new(400, format!("config update rejected: {err}")))?;
         controller.config().clone()
     };
+    write_config_file(&config)
+        .map_err(|err| HttpError::new(500, format!("error saving config: {err}")))?;
     log::info!("Successfully updated config via /config http");
 
     if update.name != Update::NoChange {
