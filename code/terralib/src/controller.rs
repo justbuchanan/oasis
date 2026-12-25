@@ -105,6 +105,12 @@ impl TerrariumController {
             Update::NoChange => {}
         };
 
+        match update.mist_frequency_hz {
+            Update::Set(hz) => self.config.mist_frequency_hz = Some(hz),
+            Update::Clear => self.config.mist_frequency_hz = None,
+            Update::NoChange => {}
+        };
+
         Ok(())
     }
 
@@ -175,6 +181,11 @@ impl TerrariumController {
         let mut terrarium = self.terrarium.lock().unwrap();
         if !self.external_light_control && act_val.lights != terrarium.get_lights() {
             terrarium.set_lights_with_fade(act_val.lights, 100);
+        }
+        // Set the frequency first so that the mister never starts at the wrong one.
+        let mist_frequency = self.config.mist_frequency_hz();
+        if mist_frequency != terrarium.get_mist_frequency() {
+            terrarium.set_mist_frequency(mist_frequency);
         }
         terrarium.set_mist(act_val.mist);
         terrarium.set_fans(act_val.fans);
@@ -359,6 +370,29 @@ mod controller {
         assert!(ctl.terrarium().lock().unwrap().get_mist());
         assert!(ctl.terrarium().lock().unwrap().get_fans());
         assert_eq!(ctl.terrarium().lock().unwrap().get_lights(), 0.7);
+    }
+
+    #[test]
+    fn mist_frequency() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let cfg = TerrariumConfig {
+            mist_frequency_hz: Some(105_000),
+            ..TerrariumConfig::default()
+        };
+        let mut ctl = TerrariumController::new(terrarium.clone(), cfg);
+        let mut update = |json: &str| {
+            let res = ctl.update_config(&serde_json::from_str(json).unwrap());
+            ctl.run().unwrap();
+            (res.is_ok(), terrarium.lock().unwrap().get_mist_frequency())
+        };
+
+        // saved value is used at startup
+        assert_eq!(update("{}"), (true, 105_000));
+        assert_eq!(update(r#"{"mist_frequency_hz":110500}"#), (true, 110_500));
+        // rejected, keeps the previous value
+        assert_eq!(update(r#"{"mist_frequency_hz":120000}"#), (false, 110_500));
+        // back to default
+        assert_eq!(update(r#"{"mist_frequency_hz":null}"#), (true, 108_000));
     }
 
     #[test]

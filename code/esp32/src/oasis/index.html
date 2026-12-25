@@ -595,6 +595,26 @@
             }
 
             /* Settings */
+            .stepper {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                margin: 12px 0;
+            }
+            .stepper button {
+                width: 64px;
+                font-size: 1.375rem;
+            }
+            .stepper button:disabled {
+                opacity: 0.4;
+                cursor: default;
+            }
+            .stepper output {
+                font: 600 1.375rem var(--rounded);
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
             summary {
                 font: 600 1.125rem var(--rounded);
                 min-height: 28px;
@@ -1095,6 +1115,40 @@
                                 <select id="timezone"></select>
                             </label>
                         </div>
+                        <div class="card mist">
+                            <h3>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-mist" /></svg
+                                >Mister tuning
+                            </h3>
+                            <div
+                                class="stepper"
+                                role="group"
+                                aria-label="Mist frequency"
+                            >
+                                <button
+                                    type="button"
+                                    id="mist-frequency-down"
+                                    aria-label="Lower mist frequency"
+                                >
+                                    &minus;
+                                </button>
+                                <output id="mist-frequency">–</output>
+                                <button
+                                    type="button"
+                                    id="mist-frequency-up"
+                                    aria-label="Raise mist frequency"
+                                >
+                                    +
+                                </button>
+                            </div>
+                            <p class="note">
+                                Turn on the mister, then find the frequency that
+                                makes the thickest mist. Each change is saved,
+                                and keeps the mister on for another 30 seconds
+                                if it's already on.
+                            </p>
+                        </div>
                         <details class="card" id="network">
                             <summary>Wi-Fi and hostname</summary>
                             <form id="settings-form">
@@ -1169,6 +1223,11 @@
             // Groups quick edits into one save, since each one writes to flash
             const SAVE_DEBOUNCE_MS = 600;
             const OVERRIDE_DURATION_SECS = 30;
+            // Keep in sync with terralib's config.rs
+            const MIST_FREQUENCY_DEFAULT_HZ = 108000;
+            const MIST_FREQUENCY_MIN_HZ = 102000;
+            const MIST_FREQUENCY_MAX_HZ = 114000;
+            const MIST_FREQUENCY_STEP_HZ = 500;
 
             const $ = (id) => document.getElementById(id);
 
@@ -1766,6 +1825,59 @@
                 saveSchedule("fans", { fans: fanSchedule.value }),
             );
 
+            // Mister tuning
+            //------------------------------------------------------------------
+
+            let mistFrequency = MIST_FREQUENCY_DEFAULT_HZ;
+            let savedMistFrequency = MIST_FREQUENCY_DEFAULT_HZ;
+            let savingMistFrequency = false;
+
+            function renderMistFrequency() {
+                $("mist-frequency").value =
+                    `${(mistFrequency / 1000).toFixed(1)} kHz`;
+                $("mist-frequency-down").disabled =
+                    mistFrequency <= MIST_FREQUENCY_MIN_HZ;
+                $("mist-frequency-up").disabled =
+                    mistFrequency >= MIST_FREQUENCY_MAX_HZ;
+            }
+
+            // Sends one request at a time, so that quick taps can't arrive out
+            // of order. Taps made during a request are grouped into the next.
+            async function saveMistFrequency() {
+                if (savingMistFrequency) return;
+                savingMistFrequency = true;
+                try {
+                    while (mistFrequency !== savedMistFrequency) {
+                        const hz = mistFrequency;
+                        await request("/config", { mist_frequency_hz: hz });
+                        savedMistFrequency = hz;
+                        // restart the override timer
+                        if (misterCheckbox.checked) await control("mist", true);
+                    }
+                    showToast("Saved");
+                } catch (error) {
+                    mistFrequency = savedMistFrequency;
+                    renderMistFrequency();
+                    showToast(`Not saved: ${describeError(error)}`, true);
+                }
+                savingMistFrequency = false;
+            }
+
+            function stepMistFrequency(delta) {
+                mistFrequency = Math.min(
+                    MIST_FREQUENCY_MAX_HZ,
+                    Math.max(MIST_FREQUENCY_MIN_HZ, mistFrequency + delta),
+                );
+                renderMistFrequency();
+                saveMistFrequency();
+            }
+            $("mist-frequency-down").addEventListener("click", () =>
+                stepMistFrequency(-MIST_FREQUENCY_STEP_HZ),
+            );
+            $("mist-frequency-up").addEventListener("click", () =>
+                stepMistFrequency(MIST_FREQUENCY_STEP_HZ),
+            );
+
             // Settings
             //------------------------------------------------------------------
 
@@ -1853,6 +1965,10 @@
                 mistSchedule.value = schedule?.mist ?? [];
                 fanSchedule.value = schedule?.fans ?? [];
                 setTimezone(config.timezone || DEFAULT_TIMEZONE);
+                savedMistFrequency =
+                    config.mist_frequency_hz ?? MIST_FREQUENCY_DEFAULT_HZ;
+                mistFrequency = savedMistFrequency;
+                renderMistFrequency();
                 renderTimeline();
                 // needed for first time setup
                 $("network").open = !config.wifi;

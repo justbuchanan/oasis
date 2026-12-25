@@ -69,6 +69,17 @@ To access the water tank, unscrew the plug on the top. Fill the tank until the w
 too tight = reduced mist output
 too loose = water leaking around the o-ring/mister
 
+### Tuning the Mister Frequency
+
+Mister discs vary slightly, and each one makes the most mist at its own frequency. The default is 108 kHz. To find the best setting for yours:
+
+1. Fill the water tank, open the web interface, and turn on the mister.
+2. Under "Settings", find "Mister tuning" and step through the range from 102 to 114 kHz, 1 kHz (two taps) at a time. Watch the mist for a few seconds at each step. Each change keeps the mister on for another 30 seconds.
+3. Go back to the frequency that made the thickest mist.
+4. Try 0.5 kHz higher and lower, and stay on the best one.
+
+The terrarium saves each change, so it will keep using the last frequency you picked, even after losing power. Tune again if you replace the mister.
+
 ## Plants!
 
 I'll refrain from including much information on design and planting here because there are a lot of good resources online that cover this in depth.
