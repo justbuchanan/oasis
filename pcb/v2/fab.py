@@ -2,8 +2,7 @@
 
 usage: fab.py BOARD.kicad_pcb OUTPUT_DIR
 
-The Fabrication-Toolkit plugin doesn't support KiCad 10, so this only borrows
-its table of rotation corrections.
+Only the table of rotation corrections comes from the Fabrication-Toolkit plugin.
 """
 
 import csv
@@ -19,6 +18,14 @@ import pcbnew
 ROTATIONS = (
     Path(__file__).parent.parent / "Fabrication-Toolkit/plugins/transformations.csv"
 )
+# Rotations read off JLCPCB's placement preview, for parts the table gets wrong.
+PART_ROTATIONS = {
+    "C7471904": 270,  # HUSB238
+    "C169167": 270,  # TPS55340
+    "C7420376": 270,  # SRV05-4
+    "C7420331": 180,  # B5819WS
+    "C7420334": 180,  # BAV21WS
+}
 LAYERS = {
     2: "F.Cu,F.Mask,F.Paste,F.SilkS,Edge.Cuts,B.Mask",
     4: "F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste,F.SilkS,B.SilkS,Edge.Cuts",
@@ -33,14 +40,19 @@ def rotation_offset(footprint_name, table):
 
 
 def center(footprint):
-    """JLCPCB places parts by their center. Connectors in KiCad start at pin 1."""
-    if footprint.GetAttributes() & pcbnew.FP_THROUGH_HOLE:
-        box = pcbnew.BOX2I()
-        for pad in footprint.Pads():
-            if pad.GetNumber():  # skip locating pegs
-                box.Merge(pad.GetBoundingBox())
-        return box.GetCenter()
-    return footprint.GetPosition()
+    """JLCPCB places parts by the middle of their pads, not by KiCad's origin."""
+    angle = footprint.GetOrientation()
+    footprint.SetOrientation(pcbnew.ANGLE_0)
+    box = pcbnew.BOX2I()
+    for pad in footprint.Pads():
+        if pad.GetNumber():  # skip locating pegs
+            box.Merge(pad.GetBoundingBox())
+    offset = box.GetCenter() - footprint.GetPosition()
+    footprint.SetOrientation(angle)
+    sin, cos = angle.Sin(), angle.Cos()
+    return footprint.GetPosition() + pcbnew.VECTOR2I(
+        round(offset.x * cos + offset.y * sin), round(offset.y * cos - offset.x * sin)
+    )
 
 
 def natural(ref):
@@ -65,7 +77,8 @@ def main(board_file, out):
         angle = fp.GetOrientationDegrees()
         if fp.IsFlipped():
             angle = 180 - angle  # as seen from above the part
-        angle = (angle + rotation_offset(name, table)) % 360
+        angle += PART_ROTATIONS.get(part, rotation_offset(name, table))
+        angle %= 360
         pos = center(fp)
         side = "bottom" if fp.IsFlipped() else "top"
         x, y = pcbnew.ToMM(pos.x), -pcbnew.ToMM(pos.y)
