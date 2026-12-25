@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # KiCad 10 PPA does not install on 26.04
     timeout-minutes: 10
 
     steps:
