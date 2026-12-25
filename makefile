@@ -1,9 +1,9 @@
-.PHONY: all cad cadquery clean gcode code pcb-review mainboard ledboard
+.PHONY: all cad cadquery clean gcode code pcb-review mainboard ledboard pcb-v2
 
 all: cad pcb code
 
 cad: cadquery build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
-pcb: mainboard ledboard
+pcb: mainboard ledboard pcb-v2
 code: build/code/oasis build/code/firmware build/code/demoserver
 
 cadquery: build/cadquery/top.step build/cadquery/bottom.step build/cadquery/underplate.step build/cadquery/top_plug.step build/cadquery/mister_mount_cover.step build/cadquery/sensor_basket.step build/cadquery/oasis.glb
@@ -251,3 +251,35 @@ update-website-photos: pcb
 	cp build/pcb/main/pcb_front3d.png website/content/docs/electronics/mainboard_front3d.png
 	cp build/pcb/main/pcb_back3d.png website/content/docs/electronics/mainboard_back3d.png
 	cp build/pcb/ledboard/ledboard_front3d.png website/content/docs/electronics/ledboard_front3d.png
+
+# Version 2 boards (KiCad 10)
+################################################################################
+
+PCB_V2_OUTPUTS=schematic.pdf erc.txt drc.txt board.step board.glb front3d.png back3d.png gerbers.zip
+pcb-v2: $(foreach b,mainboard ledboard,$(addprefix build/pcb/v2/$(b)/,$(PCB_V2_OUTPUTS)))
+
+define PCB_V2_RULES
+build/pcb/v2/$(1)/%: BOARD=pcb/v2/$(1)/$(1).kicad_pcb
+build/pcb/v2/$(1)/%: SCH=pcb/v2/$(1)/$(1).kicad_sch
+$(addprefix build/pcb/v2/$(1)/,$(PCB_V2_OUTPUTS)): $(wildcard pcb/v2/$(1)/*.kicad_*) | build/pcb/v2/$(1)
+build/pcb/v2/$(1):
+	mkdir -p $$@
+endef
+$(foreach b,mainboard ledboard,$(eval $(call PCB_V2_RULES,$(b))))
+
+build/pcb/v2/%/schematic.pdf:
+	kicad-cli sch export pdf --output $@ $(SCH)
+build/pcb/v2/%/erc.txt:
+	kicad-cli sch erc --severity-error --exit-code-violations --output $@ $(SCH)
+build/pcb/v2/%/drc.txt:
+	kicad-cli pcb drc --severity-error --schematic-parity --exit-code-violations --output $@ $(BOARD)
+build/pcb/v2/%/board.step:
+	kicad-cli pcb export step --force --subst-models --output $@ $(BOARD)
+build/pcb/v2/%/board.glb:
+	kicad-cli pcb export glb --force --include-pads --include-silkscreen --include-soldermask --include-tracks --include-zones --subst-models --output $@ $(BOARD)
+build/pcb/v2/%/front3d.png:
+	kicad-cli pcb render --side top $(PCB_RENDER_ARGS) --output $@ $(BOARD)
+build/pcb/v2/%/back3d.png:
+	kicad-cli pcb render --side bottom $(PCB_RENDER_ARGS) --output $@ $(BOARD)
+build/pcb/v2/%/gerbers.zip: pcb/v2/fab.py
+	python3 pcb/v2/fab.py $(BOARD) $(dir $@)

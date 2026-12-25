@@ -1,0 +1,2 @@
+(sym_lib_table (version 7)
+  (lib (name "oasis")(type "KiCad")(uri "${KIPRJMOD}/oasis.kicad_sym")(options "")(descr "")))

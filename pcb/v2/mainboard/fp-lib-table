@@ -1,0 +1,2 @@
+(fp_lib_table (version 7)
+  (lib (name "oasis")(type "KiCad")(uri "${KIPRJMOD}/oasis.pretty")(options "")(descr "")))

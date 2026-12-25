@@ -17,7 +17,7 @@ jobs:
 
     - name: add kicad ppa
       run: |
-        sudo add-apt-repository --yes ppa:kicad/kicad-9.0-releases
+        sudo add-apt-repository --yes ppa:kicad/kicad-10.0-releases
         sudo apt-get update
     - name: install apt packages
       uses: awalsh128/cache-apt-pkgs-action@latest
