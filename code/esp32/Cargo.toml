@@ -56,6 +56,8 @@ embedded-svc = "0.28.1"
 serde = "1.0"
 serde_json = "1.0"
 sht3x = { git = "https://github.com/miek/sht3x-rs", version = "0.1.1" }
+# sht3x uses the embedded-hal 0.2 i2c traits
+embedded-hal-0-2 = { package = "embedded-hal", version = "0.2.7" }
 terralib = { path = "../terralib"}
 embassy-executor = { version = "0.7.0", features = ["arch-std", "executor-thread"] }
 embassy-time = { version = "0.4.0", features = ["std"] }
