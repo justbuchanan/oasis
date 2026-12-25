@@ -24,33 +24,16 @@ clean:
 # CadQuery
 ################################################################################
 
-build/cadquery/top.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
-	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="Top(TopProfile(),vent_holes=True).shape" --outfile $@
+CAD_SRC = oasis_constants.py $(wildcard cadquery/*.py cadquery/*/*.py)
 
-build/cadquery/underplate.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
+# see PRINTED_PARTS in cadquery/oasis.py for the available names
+build/cadquery/%.step: $(CAD_SRC)
 	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="Underplate(Top(TopProfile())).shape" --outfile $@
+	cq-cli --infile cadquery/oasis.py --expression="PRINTED_PARTS['$*']()" --outfile $@
 
-build/cadquery/bottom.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
+build/cadquery/oasis.glb: $(CAD_SRC) build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
 	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="Bottom(BottomProfile()).shape" --outfile $@
-
-build/cadquery/top_plug.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
-	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="TopPlug().shape" --outfile $@
-
-build/cadquery/mister_mount_cover.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
-	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="mister_mount_cover().rotate_x(180)" --outfile $@
-
-build/cadquery/sensor_basket.step: cadquery/oasis.py cadquery/util.py oasis_constants.py
-	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="SensorBasket(Sht30Board()).shape" --outfile $@
-
-build/cadquery/oasis.glb: cadquery/oasis.py cadquery/util.py oasis_constants.py build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
-	@mkdir -p $(@D)
-	PYTHONPATH="./:$$PYTHONPATH" cq-cli --infile cadquery/oasis.py --expression="terrarium(explode=0, vent_holes=True)" --outfile $@
+	cq-cli --infile cadquery/oasis.py --expression="terrarium(explode=0, vent_holes=True)" --outfile $@
 
 
 # GCode for 3d printing
@@ -61,22 +44,7 @@ build/cadquery/oasis.glb: cadquery/oasis.py cadquery/util.py oasis_constants.py 
 
 SLICER_FLAGS = --export-gcode --filament-type PLA --brim-type outer_only
 
-build/cadquery/top.gcode: build/cadquery/top.step
-	prusa-slicer $(SLICER_FLAGS) $^ --output $@
-
-build/cadquery/bottom.gcode: build/cadquery/bottom.step
-	prusa-slicer $(SLICER_FLAGS) $^ --output $@
-
-build/cadquery/underplate.gcode: build/cadquery/underplate.step
-	prusa-slicer $(SLICER_FLAGS) $^ --output $@
-
-build/cadquery/top_plug.gcode: build/cadquery/top_plug.step
-	prusa-slicer $(SLICER_FLAGS) $^ --output $@
-
-build/cadquery/mister_mount_cover.gcode: build/cadquery/mister_mount_cover.step
-	prusa-slicer $(SLICER_FLAGS) $^ --output $@
-
-build/cadquery/sensor_basket.gcode: build/cadquery/sensor_basket.step
+build/cadquery/%.gcode: build/cadquery/%.step
 	prusa-slicer $(SLICER_FLAGS) $^ --output $@
 
 

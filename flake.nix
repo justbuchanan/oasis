@@ -75,7 +75,6 @@
               nixfmt
               prettier
               openssl
-              python312Packages.mpmath
               rustfmt
               rustToolchain
               shellcheck
