@@ -5,6 +5,16 @@ use jiff::civil::Time;
 use serde;
 use serde::{Deserialize, Serialize};
 
+// Drive frequency limits for the mister. Mister discs have a resonant frequency
+// of 108kHz +/- 5kHz and only work well when driven close to it.
+pub const MIST_FREQUENCY_DEFAULT_HZ: u32 = 108_000;
+pub const MIST_FREQUENCY_MIN_HZ: u32 = 102_000;
+pub const MIST_FREQUENCY_MAX_HZ: u32 = 114_000;
+
+pub fn clamp_mist_frequency_hz(hz: u32) -> u32 {
+    hz.clamp(MIST_FREQUENCY_MIN_HZ, MIST_FREQUENCY_MAX_HZ)
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug, Default)]
 pub struct TerrariumConfig {
     pub name: Option<String>,
@@ -12,6 +22,8 @@ pub struct TerrariumConfig {
     pub schedule: Option<Schedule>,
     pub timezone: Option<String>,
     pub influxdb: Option<influxdb::Config>,
+    // None means use the default. Read this with mist_frequency_hz().
+    pub mist_frequency_hz: Option<u32>,
 }
 
 impl TerrariumConfig {
@@ -22,7 +34,14 @@ impl TerrariumConfig {
             schedule: Some(Schedule::new_with_reasonable_defaults()),
             timezone: None,
             influxdb: None,
+            mist_frequency_hz: None,
         }
+    }
+
+    // The mister frequency to use. Clamped because the config file isn't
+    // validated when it's loaded.
+    pub fn mist_frequency_hz(&self) -> u32 {
+        clamp_mist_frequency_hz(self.mist_frequency_hz.unwrap_or(MIST_FREQUENCY_DEFAULT_HZ))
     }
 }
 
@@ -259,6 +278,8 @@ pub struct TerrariumConfigUpdate {
     pub timezone: Update<String>,
     #[serde(default, skip_serializing_if = "Update::is_no_change")]
     pub influxdb: Update<influxdb::Config>,
+    #[serde(default, skip_serializing_if = "Update::is_no_change")]
+    pub mist_frequency_hz: Update<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -316,6 +337,13 @@ impl TerrariumConfigUpdate {
         }
         if let Update::Set(timezone) = &self.timezone {
             let _tz = jiff::tz::TimeZone::get(timezone)?;
+        }
+        if let Update::Set(hz) = self.mist_frequency_hz {
+            if hz != clamp_mist_frequency_hz(hz) {
+                return Err(anyhow!(
+                    "mist_frequency_hz must be between {MIST_FREQUENCY_MIN_HZ} and {MIST_FREQUENCY_MAX_HZ}, got {hz}"
+                ));
+            }
         }
         Ok(())
     }
@@ -681,6 +709,7 @@ mod config_update {
             schedule: Update::NoChange,
             timezone: Update::NoChange,
             influxdb: Update::NoChange,
+            mist_frequency_hz: Update::NoChange,
         };
         assert_eq!(upd, upd_expect);
     }
@@ -700,5 +729,58 @@ mod config_update {
         assert!(!check("", "hunter22"));
         assert!(!check(&"s".repeat(33), "hunter22"));
         assert!(!check("mynetwork", &"p".repeat(65)));
+    }
+
+    #[test]
+    fn validate_mist_frequency() {
+        let check = |json: &str| {
+            serde_json::from_str::<TerrariumConfigUpdate>(json)
+                .is_ok_and(|upd| upd.validate().is_ok())
+        };
+        assert!(check(r#"{"mist_frequency_hz":102000}"#));
+        assert!(check(r#"{"mist_frequency_hz":107500}"#));
+        assert!(check(r#"{"mist_frequency_hz":114000}"#));
+        assert!(check(r#"{"mist_frequency_hz":null}"#));
+        assert!(!check(r#"{"mist_frequency_hz":101999}"#));
+        assert!(!check(r#"{"mist_frequency_hz":114001}"#));
+        assert!(!check(r#"{"mist_frequency_hz":0}"#));
+        assert!(!check(r#"{"mist_frequency_hz":-108000}"#));
+        assert!(!check(r#"{"mist_frequency_hz":"108000"}"#));
+    }
+}
+
+#[cfg(test)]
+mod config_file {
+    use super::*;
+
+    // Config file written by firmware that predates mist_frequency_hz.
+    const OLD_CONFIG: &str = r#"{"name":"oasis","wifi":{"ssid":"s","password":"p"},"schedule":{"lights":{"start":"10:00:00","stop":"22:00:00"},"light_intensity":0.7,"fans":[],"mist":[{"start_time":"11:00:00","duration_secs":60,"repeat":null}],"auto_mist_enabled":false,"humidity_setpoint":null},"timezone":null,"influxdb":null}"#;
+
+    #[test]
+    fn old_config_uses_default_mist_frequency() {
+        let cfg: TerrariumConfig = serde_json::from_str(OLD_CONFIG).unwrap();
+        assert_eq!(cfg.name, Some("oasis".to_string()));
+        assert_eq!(cfg.schedule.as_ref().unwrap().mist.len(), 1);
+        assert_eq!(cfg.mist_frequency_hz, None);
+        assert_eq!(cfg.mist_frequency_hz(), MIST_FREQUENCY_DEFAULT_HZ);
+    }
+
+    #[test]
+    fn mist_frequency_survives_save_and_load() {
+        let mut cfg: TerrariumConfig = serde_json::from_str(OLD_CONFIG).unwrap();
+        cfg.mist_frequency_hz = Some(106_500);
+        let json = serde_json::to_string(&cfg).unwrap();
+        let loaded: TerrariumConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, cfg);
+        assert_eq!(loaded.mist_frequency_hz(), 106_500);
+    }
+
+    #[test]
+    fn out_of_range_mist_frequency_is_clamped() {
+        let mut cfg = TerrariumConfig::default();
+        cfg.mist_frequency_hz = Some(0);
+        assert_eq!(cfg.mist_frequency_hz(), MIST_FREQUENCY_MIN_HZ);
+        cfg.mist_frequency_hz = Some(u32::MAX);
+        assert_eq!(cfg.mist_frequency_hz(), MIST_FREQUENCY_MAX_HZ);
     }
 }

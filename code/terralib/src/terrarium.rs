@@ -1,3 +1,4 @@
+use crate::config::MIST_FREQUENCY_DEFAULT_HZ;
 use crate::types::{ActuatorValues, SensorValues, TerrariumState};
 
 // Interface for terrarium. One implementation of this is a dummy that allows
@@ -16,6 +17,10 @@ pub trait Terrarium {
 
     fn set_mist(&mut self, on: bool);
     fn get_mist(&self) -> bool;
+    // Changes the mister's drive frequency. Takes effect immediately, even if
+    // the mister is on.
+    fn set_mist_frequency(&mut self, hz: u32);
+    fn get_mist_frequency(&self) -> u32;
 
     fn set_fans(&mut self, on: bool);
     fn get_fans(&self) -> bool;
@@ -68,6 +73,7 @@ pub fn get_terrarium_state(t: &mut dyn Terrarium) -> TerrariumState {
 // FakeTerrarium implements the Terrarium interface and is used for testing.
 pub struct FakeTerrarium {
     pub state: TerrariumState,
+    pub mist_frequency: u32,
 }
 
 impl FakeTerrarium {
@@ -81,6 +87,7 @@ impl FakeTerrarium {
                 }),
                 cpu_temp: None,
             },
+            mist_frequency: MIST_FREQUENCY_DEFAULT_HZ,
         }
     }
 }
@@ -107,6 +114,12 @@ impl Terrarium for FakeTerrarium {
     }
     fn get_mist(&self) -> bool {
         self.state.actuators.mist
+    }
+    fn set_mist_frequency(&mut self, hz: u32) {
+        self.mist_frequency = hz;
+    }
+    fn get_mist_frequency(&self) -> u32 {
+        self.mist_frequency
     }
 
     fn set_fans(&mut self, on: bool) {

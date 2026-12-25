@@ -34,12 +34,13 @@ use terrarium::real_terrarium::RealTerrarium;
 const INDEX_HTML: &str = include_str!("index.html");
 
 const CONFIG_FILE_PATH: &str = "/oasisdata/config.json";
+const CONFIG_TEMP_FILE_PATH: &str = "/oasisdata/config.json.tmp";
 
 // Need lots of stack to parse JSON
 const HTTP_SERVER_STACK_SIZE: usize = 12240;
 
-// Max payload length
-const MAX_REQUEST_LEN: usize = 512;
+// Max payload length. Has to fit a full schedule with many entries.
+const MAX_REQUEST_LEN: usize = 4096;
 
 // If wifi credentials are configured, but there hasn't been a working
 // connection for this long, restart the esp32.
@@ -685,8 +686,13 @@ fn delete_config_file() -> anyhow::Result<()> {
 }
 
 fn write_config_file(cfg: &TerrariumConfig) -> anyhow::Result<()> {
-    let file = File::create(CONFIG_FILE_PATH)?;
-    serde_json::to_writer(file, cfg)?;
+    // Write to a temp file, then rename, so that losing power partway through
+    // doesn't lose the existing config.
+    let mut file = File::create(CONFIG_TEMP_FILE_PATH)?;
+    serde_json::to_writer(&mut file, cfg)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(CONFIG_TEMP_FILE_PATH, CONFIG_FILE_PATH)?;
     Ok(())
 }
 

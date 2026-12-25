@@ -10,7 +10,7 @@ The software for this project is divided up into four subdirectories:
 ## ESP32 code
 
 > [!WARNING]
-> It is possible to fry the mister circuit on this board by changing the firmware code. The mister circuit expects a ~110kHz 50% duty cycle signal from the esp32. If you instead turn it fully on, it will likely let out the magic smoke within just a few seconds.
+> It is possible to fry the mister circuit on this board by changing the firmware code. The mister circuit expects a ~108kHz 40% duty cycle signal from the esp32. If you instead turn it fully on, it will likely let out the magic smoke within just a few seconds.
 
 ### Initial setup
 

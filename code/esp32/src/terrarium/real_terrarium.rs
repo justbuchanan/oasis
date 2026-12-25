@@ -2,17 +2,9 @@
 // terrarium. It initializes and controls all of the hardware including the led
 // driver, mist driver, fan driver, and sht30 temperature+humidity sensor.
 //
-// !WARNING!
-//
-// It is possible to fry the mist driver circuit by making changes to the code
-// in this file. The mist driver circuit expects a 50% duty cycle ~108kHz
-// signal from gpio4 of the esp32. If you instead turn gpio4 fully on, the mist
-// driver mosfet will likely let out the magic smoke in a matter of several
-// seconds. The duty cycle and frequency can be adjusted to different values,
-// just don't turn gpio4 *fully on* for very long.
-//
-// !WARNING!
+// !WARNING! Turning gpio4 fully on will fry the mist driver circuit. See mist.rs.
 
+use crate::mist::MistDriver;
 use esp_idf_hal::delay::{Delay, TickType};
 use esp_idf_hal::gpio;
 use esp_idf_hal::gpio::PinDriver;
@@ -23,14 +15,13 @@ use esp_idf_hal::temp_sensor::{TempSensor, TempSensorConfig, TempSensorDriver};
 use esp_idf_hal::units::*;
 use sht3x::{Address, ClockStretch, Repeatability, Sht3x};
 use std::time::Duration;
+use terralib::config::MIST_FREQUENCY_DEFAULT_HZ;
 use terralib::terrarium::Terrarium;
 use terralib::types::SensorValues;
 
 // value from 0 to 1 indicating the limit for led power. This is here to prevent
 // the leds from being on too high and causing issues with overheating.
 const LED_MAX: f32 = 0.8;
-
-const MISTER_FREQ: KiloHertz = KiloHertz(108);
 
 // Max time to wait for a single i2c transfer. esp-idf-hal's embedded-hal impls
 // wait forever, which hangs the caller (and anything waiting on its locks) if
@@ -72,7 +63,7 @@ impl embedded_hal_0_2::blocking::i2c::WriteRead for TimeoutI2c<'_> {
 }
 
 pub struct RealTerrarium<'a> {
-    mist_channel: LedcDriver<'a>,
+    mist: MistDriver<'a>,
     led_channel: LedcDriver<'a>,
     // note: when using ledc fade features, get_duty() doesn't return the right thing, so we record it here.
     led_target: f32,
@@ -94,18 +85,14 @@ impl<'a> RealTerrarium<'a> {
         temp_sensor: TempSensor,
     ) -> anyhow::Result<RealTerrarium<'a>, EspError> {
         // setup mister
-        let mut mist_channel = LedcDriver::new(
+        let mist = MistDriver::new(
+            ledc.timer0,
             ledc.channel0,
-            LedcTimerDriver::new(
-                ledc.timer0,
-                &TimerConfig::new().frequency(MISTER_FREQ.into()),
-            )?,
             mist_pin,
+            MIST_FREQUENCY_DEFAULT_HZ,
         )?;
-        mist_channel.set_duty(0)?;
 
         // setup led driver
-        assert!(MISTER_FREQ.0 > 100 && MISTER_FREQ.0 < 150);
         let mut led_channel = LedcDriver::new(
             ledc.channel1,
             LedcTimerDriver::new(ledc.timer1, &TimerConfig::new().frequency(30.kHz().into()))?,
@@ -146,7 +133,7 @@ impl<'a> RealTerrarium<'a> {
 
         let led_target = 0.0;
         Ok(Self {
-            mist_channel,
+            mist,
             led_channel,
             led_target,
             fan_output,
@@ -181,20 +168,25 @@ impl<'a> Terrarium for RealTerrarium<'a> {
     }
 
     fn set_mist(&mut self, on: bool) {
-        let duty = if on {
-            self.mist_channel.get_max_duty() / 2
-        } else {
-            0
-        };
-
         // TODO: consider changing the Terrarium trait to return errors
-        if let Err(err) = self.mist_channel.set_duty(duty) {
-            log::error!("Error setting mister duty cycle: {err}");
+        if let Err(err) = self.mist.set_on(on) {
+            log::error!("Error turning mister on/off: {err}");
         }
     }
 
     fn get_mist(&self) -> bool {
-        self.mist_channel.get_duty() > 0
+        self.mist.is_on()
+    }
+
+    fn set_mist_frequency(&mut self, hz: u32) {
+        // TODO: consider changing the Terrarium trait to return errors
+        if let Err(err) = self.mist.set_frequency(hz) {
+            log::error!("Error setting mister frequency: {err}");
+        }
+    }
+
+    fn get_mist_frequency(&self) -> u32 {
+        self.mist.frequency_hz()
     }
 
     fn set_fans(&mut self, on: bool) {
