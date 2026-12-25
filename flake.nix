@@ -71,6 +71,21 @@
           with pkgs;
           mkShell {
             buildInputs = [
+              gnumake
+              nixfmt
+              prettier
+              openssl
+              python312Packages.mpmath
+              rustfmt
+              rustToolchain
+              shellcheck
+              shfmt
+              treefmt
+              zlib
+            ]
+            # kicad and cadquery (cq-flake only provides linux packages) don't
+            # build on macos.
+            ++ lib.optionals stdenv.isLinux [
               (kicad.override { withScripting = true; })
               cadquery.packages.${system}.cq-cli
               cadquery.packages.${system}.cq-editor
@@ -78,18 +93,7 @@
               (cadquery.packages.${system}.cq-warehouse.overridePythonAttrs (_: {
                 doCheck = false;
               }))
-              gnumake
-              nixfmt
-              prettier
-              openssl
-              python312Packages.mpmath
               python312Packages.wxpython
-              rustfmt
-              rustToolchain
-              shellcheck
-              shfmt
-              treefmt
-              zlib
             ];
 
             # libclang for bindgen in ESP-IDF builds (esp-idf-sys)
@@ -103,7 +107,8 @@
               if [ -d "$PWD/code/esp32/.embuild/espressif/python_env/idf5.4_py3.12_env/lib/python3.12/site-packages" ]; then
                 export PYTHONPATH="$PWD/code/esp32/.embuild/espressif/python_env/idf5.4_py3.12_env/lib/python3.12/site-packages:$PYTHONPATH"
               fi
-
+            ''
+            + lib.optionalString stdenv.isLinux ''
               # add pcbnew to python path
               export PYTHONPATH="$(dirname $(dirname $(readlink -f $(which kicad-cli))))/lib/python3.12/site-packages:$PYTHONPATH"
 
