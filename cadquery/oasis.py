@@ -33,6 +33,7 @@ from printed.sensor_basket import SensorBasket
 from printed.top import Top
 from printed.top_plug import TopPlug
 from printed.underplate import Underplate
+from v2.assembly import terrarium as v2_terrarium
 
 # Parts to export for 3d printing, in the orientation that they're printed in. The
 # makefile uses these names, for example `make build/cadquery/top.step`.
@@ -48,7 +49,8 @@ PRINTED_PARTS = {
 
 
 # Change this to view something else, for example `Top().shape`,
-# `underplate_assembly(explode=20)` or `mainboard_mount_test()`. The full terrarium
+# `underplate_assembly(explode=20)`, `mainboard_mount_test()`, or
+# `v2_terrarium()`. The full terrarium
 # can take a while to render.
 if __name__ == "__cq_main__":
     t = terrarium(explode=50)
