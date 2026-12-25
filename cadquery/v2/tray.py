@@ -4,7 +4,7 @@ import dimensions as v1
 from hardware.led_optic import LedOptic
 from hardware.sensor_board import SensorBoard
 from printed.underplate import ledboard_clip
-from util import Part, box, cut_all, cylinder, union_all
+from util import Part, box, cut_all, cylinder, polar_array, union_all
 from v2 import dims as dim
 from v2.purchased import Fan4010, polar
 
@@ -71,9 +71,12 @@ class Tray(Part):
             .revolve()
         )
         tray = tray.union(well)
+        # grooves that let water out from under the tank
+        groove = box(12, 5, 1, at=(dim.well_lower_r - 5, 0, dim.tray_floor_z - 1))
+        tray = cut_all(tray, [g.rotate_z(45) for g in polar_array(groove, 4)])
         # notch for the mister's wires
         wire = box(7, 14, 6, at=(0, -dim.well_upper_r - 2, dim.well_top_z - 6))
-        return tray.cut(wire.rotate_z(45))
+        return tray.cut(wire.rotate_z(dim.mister_wire_angle - 270))
 
     def _add_led_mounts(self, tray):
         optic = LedOptic()
@@ -134,7 +137,7 @@ class Tray(Part):
 
     def _add_mainboard_mount(self, tray):
         top = dim.mainboard_z
-        y = dim.mainboard_back_y - v1.mainboard_hole_offset
+        y = dim.mainboard_hole_y
         # bracket that reaches over the ledboard from the well
         arm = (
             cq.Workplane("YZ")
@@ -147,12 +150,15 @@ class Tray(Part):
         )
         tray = tray.union(arm)
         hole = cylinder(v1.m3_selftap_hole_r, 9, at=(0, y, top - 7))
-        # posts that hold up the front edge
-        rest_h = top - dim.tray_floor_z
-        rests = [
-            cylinder(3.2, rest_h, at=(x, -81.5, dim.tray_floor_z)) for x in (-25, 25)
+        # posts that hold up the sides, and keep the board from turning
+        side_x = dim.mainboard_w / 2
+        post_h = top + v1.mainboard_th - dim.tray_floor_z
+        posts = [
+            cylinder(3.6, post_h, at=(x, -70, dim.tray_floor_z))
+            for x in (-side_x, side_x)
         ]
-        return union_all(tray, rests).cut(hole)
+        board = box(dim.mainboard_w + 0.6, 20, 10, at=(0, -70, top))
+        return union_all(tray, [post.cut(board) for post in posts]).cut(hole)
 
     def _add_sensor_pocket(self, tray):
         """The sensor sits inside of the tray, behind a grille, so there's nothing

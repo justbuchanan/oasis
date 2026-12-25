@@ -5,12 +5,12 @@ from dataclasses import dataclass
 import cadquery as cq
 
 import dimensions as v1
-from hardware.circuit_boards import ledboard, mainboard
 from hardware.fasteners import m3_screw, oring_12x3, screw_head_h
 from hardware.led_optic import LedOptic
 from hardware.mister_disc import MisterDisc
 from hardware.sensor_board import SensorBoard
 from v2 import dims as dim
+from v2.boards import ledboard, mainboard
 from v2.collar import Base, Bumpers, Collar, nozzle_x
 from v2.cover import Cover, Crown
 from v2.purchased import (
@@ -97,17 +97,15 @@ def terrarium_items():
     add("fan", fan.shape.translate(fan_at), "fan", 3.5)
     add("fan_rotor", fan.rotor().translate(fan_at), "fan_rotor", 3.5)
 
-    pcb = mainboard().rotate_z(-90)
-    add(
-        "mainboard",
-        pcb.translate((0, dim.mainboard_back_y, dim.mainboard_z)),
-        "pcb",
-        3.7,
-    )
+    add("mainboard", up(mainboard(), dim.mainboard_z), "pcb", 3.7)
     screw = m3_screw(8).rotate_x(180)
-    screw_y = dim.mainboard_back_y - v1.mainboard_hole_offset
     screw_z = dim.mainboard_z + v1.mainboard_th + screw_head_h
-    add("mainboard_screw", screw.translate((0, screw_y, screw_z)), "metal", 4.1)
+    add(
+        "mainboard_screw",
+        screw.translate((0, dim.mainboard_hole_y, screw_z)),
+        "metal",
+        4.1,
+    )
 
     add("cover", Cover().shape, "print", 5)
 
@@ -115,7 +113,7 @@ def terrarium_items():
     add("tank", Tank().shape, "print_clear", 6)
     lower_oring_z = dim.mister_seat_z
     add("oring_lower", up(oring_12x3(), lower_oring_z), "rubber", 6.35)
-    disc = MisterDisc().shape.rotate_z(-45)
+    disc = MisterDisc().shape.rotate_z(dim.mister_wire_angle)
     add("mister", up(disc, dim.mister_disc_z), "brass", 6.6)
     upper_oring_z = dim.mister_disc_z + 0.7 + 1.5
     add("oring_upper", up(oring_12x3(), upper_oring_z), "rubber", 6.85)

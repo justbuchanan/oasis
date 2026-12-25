@@ -20,8 +20,10 @@ class Cover(Part):
     wall_th = 2.6
     slot_count = 96
     slot_w = 3.2
-    # half of the angle of the solid area around the power and usb ports
-    alcove_angle = 24
+    # recess around the usb port
+    alcove_w = 34
+    # half of the angle of the solid area around it
+    alcove_angle = 13
 
     def _build(self):
         cover = self._shell()
@@ -65,40 +67,35 @@ class Cover(Part):
         step = 360 / self.slot_count
         angles = [(i + 0.5) * step for i in range(self.slot_count)]
         return [
-            slot.rotate_z(a) for a in angles if abs(a - 270) > self.alcove_angle + 1
+            slot.rotate_z(a)
+            for a in angles
+            if abs(a - dim.usb_angle) > self.alcove_angle + 1
         ]
 
     def _add_port_alcove(self, cover):
-        """Recess at the back, so plugs reach the mainboard's connectors and can't
-        be seen from above."""
-        w = 62
+        """Recess at the back, so the usb plug reaches the mainboard and can't be
+        seen from above."""
+
+        def place(shape):
+            return shape.rotate_z(dim.usb_angle - 270)
+
+        w = self.alcove_w
         face_y = -(v1.cap_inner_r + 3.2)
         z, h = dim.cover_bottom_z, dim.cover_top_z - dim.cover_bottom_z
         top_z = dim.cover_top_z - 6
         block = box(w + 5, 24, h - 1, at=(0, face_y - 12 + 1.9, z))
         block = block.intersect(cylinder(self.wall_r, 100, at=(0, 0, -20)))
-        cover = cover.union(block)
+        cover = cover.union(place(block))
 
         # keep the area above the Tray's opening clear
         cover = cover.cut(cylinder(dim.cover_bore_r, 6, at=(0, 0, z)))
         pocket = box(w, 40, top_z - 12, at=(0, face_y - 20, 12)).edges("|Y").fillet(4)
-        cover = cover.cut(pocket)
+        cover = cover.cut(place(pocket))
 
         pcb_top = dim.mainboard_z + v1.mainboard_th
-        jack = box(9.6, 20, 11, at=(0, face_y, dim.mainboard_z + 0.4))
-        plug = (
-            cylinder(5.2, 30)
-            .rotate_x(90)
-            .translate((0, face_y + 10, dim.mainboard_z + 6.75))
-        )
-        usb = (
-            box(14, 30, 8)
-            .edges("|Y")
-            .fillet(2.5)
-            .translate((0, -98, pcb_top - 2.5))
-            .rotate_z(-v1.mainboard_usb_port_angle_deg)
-        )
-        return cut_all(cover, [jack, plug, usb])
+        # big enough for the plastic part of the plug
+        usb = box(14, 20, 8).edges("|Y").fillet(2.5)
+        return cover.cut(place(usb.translate((0, face_y, pcb_top - 2.4))))
 
     def _add_screw_posts(self, cover):
         r = 4.5
@@ -115,7 +112,7 @@ class Cover(Part):
 
     def _add_reset_tube(self, cover):
         """Guides a paperclip to the mainboard's reset button."""
-        y = dim.mainboard_back_y - v1.mainboard_button_offset
+        y = dim.mainboard_button_y
         z = dim.mainboard_z + v1.mainboard_th + 2.4
         h = dim.cover_top_z - z
         tube = cylinder(3.5, h - 1, at=(0, y, z))

@@ -95,7 +95,7 @@ class WickStar(Part):
     def _build(self):
         # follow the outside of the chimney down to the floor
         top_r = self.bend_r + 1
-        floor_z = dim.tray_floor_z + dim.tank_wall_th + 0.3
+        floor_z = dim.tray_floor_z + dim.tank_floor_th + 0.3
         drop = mister_wick_z - floor_z
         bottom_r = 23.5
         arm = (

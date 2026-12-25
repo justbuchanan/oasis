@@ -43,15 +43,23 @@ tray_r = 91.5
 tray_wall_th = 2.2
 
 # leds are placed symmetrically around the fan duct
-ledboard_rotation_angle = 180 / v1.led_count - v1.led0_angle_deg
-led_angles = [
-    v1.led0_angle_deg + i * 360 / v1.led_count + ledboard_rotation_angle
-    for i in range(v1.led_count)
-]
+led_angles = [(i + 0.5) * 360 / v1.led_count for i in range(v1.led_count)]
+# The LED board fits in five ways. This one puts its connector closest to the
+# mainboard's.
+ledboard_rotation_angle = led_angles[3]
 
-# bottom of the mainboard's pcb
-mainboard_z = 24
-mainboard_back_y = -(v1.cap_inner_r - v1.mainboard_arc_to_back_dist)
+# Mainboard. Its curved edge is centered on the lid, and it has a notch that fits
+# around the well.
+# ------------------------------------------------------------------------------
+# bottom of the pcb. Cables plug in from below, above the LED board.
+mainboard_z = 29
+mainboard_w = 96
+mainboard_back_y = -(v1.mainboard_arc_r - v1.mainboard_arc_to_back_dist)
+mainboard_hole_y = mainboard_back_y - v1.mainboard_hole_offset
+mainboard_button_y = mainboard_back_y - v1.mainboard_button_offset
+usb_angle = 270 + v1.mainboard_usb_port_angle_deg
+# side of the well that the mister's wires come out of, next to their connector
+mister_wire_angle = 225
 
 # Four long screws go through the Collar and Tray and into the Cover
 stack_screw_r = 85.5
@@ -73,10 +81,14 @@ well_hole_r = 36
 # Tank and mister
 # ------------------------------------------------------------------------------
 tank_gap = 0.6
-tank_wall_th = 1.9
+# Six perimeters with a 0.4mm nozzle, so there's no infill for water to seep through
+tank_wall_th = 2.5
+tank_floor_th = 2.4
 tank_top_z = cover_top_z - 3.4
-# highest possible water level: overflow holes let anything above this drain out
+# highest possible water level: overflow slots let anything above this drain out
 water_z = cover_top_z - 20
+# recommended water level, about 75% full. This leaves room for tilting the terrarium.
+fill_z = 23.3
 # surface that the mister's lower o-ring sits in
 mister_seat_z = cover_top_z - 13.5
 # top surface of the mister disc, which has to stay above the water
