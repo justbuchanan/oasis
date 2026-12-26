@@ -4,7 +4,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use embedded_svc::http::server::Request;
-use embedded_svc::http::{Headers, Method, client::Client as HttpClient};
+use embedded_svc::http::{client::Client as HttpClient, Headers, Method};
 use embedded_svc::io::{Read, Write};
 use embedded_svc::utils::io;
 use esp_idf_svc::fs::littlefs::Littlefs;
@@ -19,13 +19,13 @@ use esp_idf_svc::wifi;
 use esp_idf_svc::wifi::{AsyncWifi, EspWifi};
 use esp_idf_svc::{eventloop::EspSystemEventLoop, nvs::EspDefaultNvsPartition};
 use rand::Rng;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use terralib::cancel_context::CancelContext;
 use terralib::config::{TerrariumConfig, TerrariumConfigUpdate, Update, WifiDetails};
-use terralib::controller::{TerrariumController, terrarium_controller_main_loop};
+use terralib::controller::{terrarium_controller_main_loop, TerrariumController};
 use terralib::influxdb;
 use terralib::terrarium::{get_terrarium_state, print_terrarium_info};
 use terralib::types::{ActuatorOverrideSet, SensorValues, TerrariumState};
@@ -72,8 +72,12 @@ async fn main(spawner: Spawner) {
     let peripherals = Peripherals::take().expect("Peripheral init should succeed");
 
     // setup status led
+    #[cfg(esp32c3)]
+    let status_led_pin = peripherals.pins.gpio7;
+    #[cfg(esp32c6)]
+    let status_led_pin = peripherals.pins.gpio21;
     let mut status_led =
-        gpio::PinDriver::output(peripherals.pins.gpio7).expect("status_led should initialize");
+        gpio::PinDriver::output(status_led_pin).expect("status_led should initialize");
     status_led
         .set_low()
         .expect("driving status led should work");
@@ -100,7 +104,8 @@ async fn main(spawner: Spawner) {
         }
     };
 
-    let terrarium = match RealTerrarium::new(
+    #[cfg(esp32c3)]
+    let terrarium = RealTerrarium::new(
         peripherals.ledc,
         peripherals.pins.gpio0,
         peripherals.pins.gpio1,
@@ -109,12 +114,33 @@ async fn main(spawner: Spawner) {
         peripherals.pins.gpio10,
         peripherals.i2c0,
         peripherals.temp_sensor,
-    ) {
-        Ok(t) => t,
-        Err(err) => {
-            panic!("Failed to initialize terrarium: {err}");
-        }
-    };
+    );
+    #[cfg(esp32c6)]
+    let terrarium = RealTerrarium::new(
+        peripherals.ledc,
+        peripherals.adc1,
+        peripherals.pcnt0,
+        peripherals.i2c0,
+        peripherals.temp_sensor,
+        terrarium::real_terrarium::Pins {
+            vin_sense: peripherals.pins.gpio0,
+            led_temp: peripherals.pins.gpio1,
+            disc_vpk: peripherals.pins.gpio2,
+            disc_i: peripherals.pins.gpio3,
+            pd_sda: peripherals.pins.gpio4,
+            pd_scl: peripherals.pins.gpio5,
+            water: peripherals.pins.gpio6,
+            hv_en: peripherals.pins.gpio7,
+            disc_pwm: peripherals.pins.gpio10,
+            led_pwm: peripherals.pins.gpio11,
+            fan_en: peripherals.pins.gpio18,
+            fan_pwm: peripherals.pins.gpio19,
+            fan_tach: peripherals.pins.gpio20,
+            sda: peripherals.pins.gpio22,
+            scl: peripherals.pins.gpio23,
+        },
+    );
+    let terrarium = terrarium.unwrap_or_else(|err| panic!("Failed to initialize terrarium: {err}"));
 
     let sys_loop = EspSystemEventLoop::take().expect("EspSystemEventLoop should initialize");
     let timer_service = EspTaskTimerService::new().expect("EspTaskTimerService should initialize");

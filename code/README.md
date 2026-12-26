@@ -32,6 +32,12 @@ cargo update
 
 `cargo build --bin oasis` or `cargo build --bin blinky`
 
+The firmware supports two boards. The chip that it's built for decides which one:
+
+- version 1 (ESP32-C3): the default. `make build/code/firmware`, `make deploy-to-esp32`
+- version 2 (ESP32-C6): `make build/code/firmware-v2`, `make deploy-to-esp32-v2`, or
+  `MCU=esp32c6 cargo build --bin oasis --target riscv32imac-esp-espidf`
+
 ### Re-compile when something changes using cargo-watch
 
 `cargo-watch -x 'build --bin oasis'`
@@ -39,6 +45,43 @@ cargo update
 ### Run oasis program
 
 `cd esp32 && cargo run --release --bin oasis`
+
+### Version 2 boards
+
+The rules for these boards are in `terralib/src/board_v2.rs`:
+
+- The lights, fan, and mister need a USB-C PD supply with 9 V or more. On a 5 V port, only Wi-Fi works.
+- The lights dim when the LED board is above 55 C and are off at 70 C.
+- The mister turns off if its current or voltage is abnormal.
+- The enclosure doesn't have a water level sensor, so leave J10 unplugged. If one is connected, the mister stays off when the water is low.
+- The speed of a 4-pin fan can be set on the web page, or with `oasis config --config-json '{"fan_speed": 0.5}'`. The lowest is 0.2.
+
+The `hardware` field of `/state` has the readings. To try the web page's version 2 features on
+your computer, run `cd demoserver && cargo run v2`.
+
+#### Comparing a wet and a dry disc
+
+Each time the mister turns on, it steps through 102-114 kHz in about 0.3 seconds and records the
+driver's supply current (`ma`) and peak voltage (`vpk`) at each frequency. The result is logged, and
+is in `hardware.mist_sweep` of `/state` until the mister turns on again. Nothing acts on it yet, since
+no real disc has been measured.
+
+1. With the disc wet, run the mister for a few seconds, then print the sweep:
+
+    ```
+    oasis ctl M:3
+    sleep 4
+    oasis state --json | jq -r '.hardware.mist_sweep | .peak_ma, .peak_hz, (.points[] | [.hz, .ma, .vpk] | @tsv)'
+    ```
+
+2. Repeat it about five times, to see how much the numbers vary on their own.
+3. Take the disc out of the water, dry it, and do the same. Keep the runs short, since running dry can damage a disc.
+4. Compare `peak_ma`, `peak_hz`, and how fast the current falls off on both sides of the peak. A
+   number can only tell wet from dry if its wet and dry ranges don't overlap. Also try
+   other water levels and temperatures, and a second disc.
+
+In the simulation, the peak is 31.5 mA for a wet disc and 13.8 mA for a dry one, but its disc values are guesses.
+If `mist_sweep` is `null`, the sweep didn't finish. The log says why if a reading was bad.
 
 ### ESP32 OTA Flashing
 

@@ -1,20 +1,18 @@
-// This module implements the 'Terrarium' interface for the actual esp32-based
-// terrarium. It initializes and controls all of the hardware including the led
-// driver, mist driver, fan driver, and sht30 temperature+humidity sensor.
+// This module implements the 'Terrarium' interface for terrariums with a version 1
+// board (esp32-c3). It initializes and controls all of the hardware including the
+// led driver, mist driver, fan driver, and sht30 temperature+humidity sensor.
 //
 // !WARNING! Turning gpio4 fully on will fry the mist driver circuit. See mist.rs.
 
 use crate::mist::MistDriver;
-use esp_idf_hal::delay::{Delay, TickType};
+use crate::sensors::Sensors;
 use esp_idf_hal::gpio;
 use esp_idf_hal::gpio::PinDriver;
-use esp_idf_hal::i2c::*;
-use esp_idf_hal::ledc::{LEDC, LedcDriver, LedcTimerDriver, config::TimerConfig};
+use esp_idf_hal::i2c::I2C0;
+use esp_idf_hal::ledc::{config::TimerConfig, LedcDriver, LedcTimerDriver, LEDC};
 use esp_idf_hal::sys::EspError;
-use esp_idf_hal::temp_sensor::{TempSensor, TempSensorConfig, TempSensorDriver};
+use esp_idf_hal::temp_sensor::TempSensor;
 use esp_idf_hal::units::*;
-use sht3x::{Address, ClockStretch, Repeatability, Sht3x};
-use std::time::Duration;
 use terralib::config::MIST_FREQUENCY_DEFAULT_HZ;
 use terralib::terrarium::Terrarium;
 use terralib::types::SensorValues;
@@ -23,54 +21,13 @@ use terralib::types::SensorValues;
 // the leds from being on too high and causing issues with overheating.
 const LED_MAX: f32 = 0.8;
 
-// Max time to wait for a single i2c transfer. esp-idf-hal's embedded-hal impls
-// wait forever, which hangs the caller (and anything waiting on its locks) if
-// the bus gets stuck.
-const I2C_TIMEOUT: TickType = TickType::new_millis(100);
-
-// Wraps I2cDriver so that each transfer uses I2C_TIMEOUT instead of blocking
-// forever.
-struct TimeoutI2c<'a>(I2cDriver<'a>);
-
-impl embedded_hal_0_2::blocking::i2c::Read for TimeoutI2c<'_> {
-    type Error = EspError;
-
-    fn read(&mut self, address: u8, buffer: &mut [u8]) -> Result<(), Self::Error> {
-        self.0.read(address, buffer, I2C_TIMEOUT.ticks())
-    }
-}
-
-impl embedded_hal_0_2::blocking::i2c::Write for TimeoutI2c<'_> {
-    type Error = EspError;
-
-    fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), Self::Error> {
-        self.0.write(address, bytes, I2C_TIMEOUT.ticks())
-    }
-}
-
-impl embedded_hal_0_2::blocking::i2c::WriteRead for TimeoutI2c<'_> {
-    type Error = EspError;
-
-    fn write_read(
-        &mut self,
-        address: u8,
-        bytes: &[u8],
-        buffer: &mut [u8],
-    ) -> Result<(), Self::Error> {
-        self.0
-            .write_read(address, bytes, buffer, I2C_TIMEOUT.ticks())
-    }
-}
-
 pub struct RealTerrarium<'a> {
     mist: MistDriver<'a>,
     led_channel: LedcDriver<'a>,
     // note: when using ledc fade features, get_duty() doesn't return the right thing, so we record it here.
     led_target: f32,
     fan_output: PinDriver<'a, gpio::Gpio3, gpio::Output>,
-    sht30: Sht3x<TimeoutI2c<'a>>,
-    // esp32 on-board temperature sensor.
-    temp_sensor_driver: Option<TempSensorDriver<'a>>,
+    sensors: Sensors<'a>,
 }
 
 impl<'a> RealTerrarium<'a> {
@@ -104,32 +61,7 @@ impl<'a> RealTerrarium<'a> {
         let mut fan_output = PinDriver::output(fan_pin)?;
         fan_output.set_low()?;
 
-        // setup temp/humidity sensor
-        let config = I2cConfig::new()
-            .baudrate(400.kHz().into())
-            .timeout(Duration::from_millis(1).into());
-        let i2c = I2cDriver::new(i2c, sda, scl, &config)?;
-        let mut sht30 = Sht3x::new(TimeoutI2c(i2c), Address::Low);
-        match sht30.status(&mut Delay::new(100)) {
-            Ok(status) => log::info!("sht30 status raw: {status:?}"),
-            Err(err) => log::error!("Error getting sht30 status: {:?}", err),
-        };
-
-        // Setup esp32 internal temp sensor.
-        let temp_sens_cfg = TempSensorConfig::default();
-        let temp_sensor_driver = match TempSensorDriver::new(&temp_sens_cfg, temp_sensor) {
-            Ok(mut drv) => match drv.enable() {
-                Ok(()) => Some(drv),
-                Err(err) => {
-                    log::error!("Failed to enable esp32 internal temp sensor: {err}");
-                    None
-                }
-            },
-            Err(err) => {
-                log::error!("Failed to setup esp32 internal temp sensor: {err}");
-                None
-            }
-        };
+        let sensors = Sensors::new(i2c, sda, scl, temp_sensor)?;
 
         let led_target = 0.0;
         Ok(Self {
@@ -137,8 +69,7 @@ impl<'a> RealTerrarium<'a> {
             led_channel,
             led_target,
             fan_output,
-            sht30,
-            temp_sensor_driver,
+            sensors,
         })
     }
 }
@@ -201,41 +132,10 @@ impl<'a> Terrarium for RealTerrarium<'a> {
     }
 
     fn read_sensors(&mut self) -> Option<SensorValues> {
-        let m_result = self.sht30.measure(
-            ClockStretch::Enabled,
-            Repeatability::High,
-            &mut Delay::new(0),
-        );
-        match m_result {
-            // note: the sht3x library returns integer measurements 100x the
-            // actual values, so we divide by 100 to get actual degrees celsius
-            // and relative humidity %.
-            Ok(m) => Some(SensorValues {
-                temp: (m.temperature as f32) / 100.0,
-                humid: (m.humidity as f32) / 100.0 / 100.0,
-            }),
-            Err(err) => {
-                log::error!("Error reading sht30 sensor {:?}", err);
-                None
-            }
-        }
+        self.sensors.read_sensors()
     }
 
     fn read_cpu_temp(&mut self) -> Option<f32> {
-        // esp32 internal temp sensor
-        if let Some(sens) = &mut self.temp_sensor_driver {
-            match sens.get_celsius() {
-                Ok(t) => Some(t),
-                Err(err) => {
-                    log::error!("Error reading esp32 internal temperature: {}", err);
-                    None
-                }
-            }
-        } else {
-            log::error!(
-                "Esp32 internal temp sensor driver not installed. Something must have failed at startup."
-            );
-            None
-        }
+        self.sensors.read_cpu_temp()
     }
 }

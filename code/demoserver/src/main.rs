@@ -1,6 +1,8 @@
 //! The demoserver implements the same http interface as the esp32 program, but
 //! runs on linux so some things can be tested without having to run on the
 //! esp32.
+//!
+//! usage: demoserver [v2]  (v2 acts like a version 2 board)
 
 use axum::{
     Json, Router,
@@ -14,7 +16,7 @@ use std::time::Duration;
 use terralib::config::{TerrariumConfig, TerrariumConfigUpdate, WifiDetails};
 use terralib::controller::TerrariumController;
 use terralib::terrarium::{FakeTerrarium, get_terrarium_state, print_terrarium_info};
-use terralib::types::{ActuatorOverrideSet, TerrariumState};
+use terralib::types::{ActuatorOverrideSet, HardwareStatus, TerrariumState};
 
 const INDEX_HTML: &str = include_str!("../../esp32/src/oasis/index.html");
 
@@ -27,7 +29,17 @@ async fn main() -> anyhow::Result<()> {
 
     log::info!("Starting oasis demoserver...");
 
-    let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+    let mut terrarium = FakeTerrarium::new();
+    if std::env::args().nth(1).as_deref() == Some("v2") {
+        terrarium.state.hardware = Some(HardwareStatus {
+            vin: 15.0,
+            power_ok: true,
+            light_limit: 1.0,
+            led_temp: Some(35.0),
+            ..HardwareStatus::default()
+        });
+    }
+    let terrarium = Arc::new(Mutex::new(terrarium));
     let mut cfg = TerrariumConfig::new_with_reasonable_defaults();
     cfg.wifi = Some(WifiDetails {
         ssid: "ssid".to_string(),

@@ -1,5 +1,8 @@
 //! Test program for driving an ultrasonic mister at 110kHz via pwm on gpio 4.
 
+#[cfg(not(esp32c3))]
+compile_error!("This program uses the pins of version 1 boards (esp32-c3)");
+
 use esp_idf_hal::prelude::*;
 use std::thread;
 use std::time::Duration;

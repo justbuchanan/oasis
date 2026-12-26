@@ -78,6 +78,7 @@ impl TerrariumController {
         update
             .mist_frequency_hz
             .apply(&mut self.config.mist_frequency_hz);
+        update.fan_speed.apply(&mut self.config.fan_speed);
 
         match &update.schedule {
             Update::Set(schedule_update) => self
@@ -97,6 +98,8 @@ impl TerrariumController {
     }
 
     fn run_at(&mut self, now: jiff::Timestamp) -> anyhow::Result<()> {
+        self.terrarium.lock().unwrap().update();
+
         let t = now.to_zoned(self.get_timezone()).time();
 
         let mut act_val = ActuatorValues::default();
@@ -157,6 +160,7 @@ impl TerrariumController {
             terrarium.set_mist_frequency(mist_frequency);
         }
         terrarium.set_mist(act_val.mist);
+        terrarium.set_fan_speed(self.config.fan_speed());
         terrarium.set_fans(act_val.fans);
 
         Ok(())
@@ -320,6 +324,22 @@ mod controller {
         assert_eq!(update(r#"{"mist_frequency_hz":120000}"#), (false, 110_500));
         // back to default
         assert_eq!(update(r#"{"mist_frequency_hz":null}"#), (true, 108_000));
+    }
+
+    #[test]
+    fn fan_speed() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
+        let mut update = |json: &str| {
+            let res = ctl.update_config(&serde_json::from_str(json).unwrap());
+            ctl.run().unwrap();
+            (res.is_ok(), terrarium.lock().unwrap().fan_speed)
+        };
+
+        assert_eq!(update("{}"), (true, 1.0));
+        assert_eq!(update(r#"{"fan_speed":0.4}"#), (true, 0.4));
+        assert_eq!(update(r#"{"fan_speed":1.1}"#), (false, 0.4));
+        assert_eq!(update(r#"{"fan_speed":null}"#), (true, 1.0));
     }
 
     #[test]

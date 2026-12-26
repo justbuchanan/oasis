@@ -1,5 +1,8 @@
 //! Test program for communicating with the sht30 temp/humid sensor over i2c
 
+#[cfg(not(esp32c3))]
+compile_error!("This program uses the pins of version 1 boards (esp32-c3)");
+
 use esp_idf_hal::delay::Delay;
 use esp_idf_hal::i2c::*;
 use esp_idf_hal::prelude::*;

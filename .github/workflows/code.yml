@@ -10,7 +10,8 @@ jobs:
     # Pinned because esp-idf-sys's bindgen output with ubuntu-26.04's
     # libclang doesn't match what esp-idf-hal expects (spi_transaction_t).
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Builds ESP-IDF twice, for the esp32-c3 (v1 boards) and esp32-c6 (v2 boards).
+    timeout-minutes: 45
 
     steps:
     - uses: actions/checkout@v4
@@ -42,6 +43,7 @@ jobs:
     - name: install ldproxy
       run: cargo install ldproxy
 
+    # Includes the firmware for both board versions.
     - name: compile rust code
       run: make code
     - name: test rust code

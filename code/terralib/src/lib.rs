@@ -1,3 +1,4 @@
+pub mod board_v2;
 pub mod cancel_context;
 pub mod config;
 pub mod controller;

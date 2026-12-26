@@ -313,6 +313,10 @@
             .card > input[type="range"] {
                 margin-bottom: -8px;
             }
+            fieldset:enabled input[type="range"]:disabled {
+                opacity: 0.4;
+                cursor: default;
+            }
 
             .slider-label {
                 display: flex;
@@ -631,6 +635,13 @@
             }
 
             /* Messages */
+            #alerts {
+                display: grid;
+                gap: 8px;
+                margin-bottom: 12px;
+                color: var(--error);
+                font-size: 0.875rem;
+            }
             #toast {
                 position: fixed;
                 z-index: 3;
@@ -951,6 +962,7 @@
             <div class="wrap">
                 <section>
                     <h2>Controls</h2>
+                    <div class="card" id="alerts" role="status" hidden></div>
                     <fieldset id="controls" disabled>
                         <div class="card lights">
                             <div class="slider-label big">
@@ -1149,6 +1161,28 @@
                                 if it's already on.
                             </p>
                         </div>
+                        <!-- only shown for version 2 boards -->
+                        <div class="card fan" id="fan-speed-card" hidden>
+                            <div class="slider-label big">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-fan" /></svg
+                                ><label for="fan-speed">Fan speed</label
+                                ><output for="fan-speed">–</output>
+                            </div>
+                            <!-- min is terralib's FAN_MIN_SPEED -->
+                            <input
+                                type="range"
+                                id="fan-speed"
+                                min="20"
+                                max="100"
+                                step="5"
+                                value="100"
+                            />
+                            <p class="note">
+                                Used whenever the fan is on. Only 4-pin fans can
+                                change speed.
+                            </p>
+                        </div>
                         <details class="card" id="network">
                             <summary>Wi-Fi and hostname</summary>
                             <form id="settings-form">
@@ -1239,6 +1273,7 @@
             const lightOffTime = $("light-off-time");
             const autoMistCheckbox = $("auto-mist");
             const minHumiditySlider = $("min-humidity");
+            const fanSpeedSlider = $("fan-speed");
             const mistSchedule = $("mist-schedule");
             const fanSchedule = $("fan-schedule");
             const hostnameInput = $("hostname");
@@ -1283,7 +1318,8 @@
 
             // Update the filled part of the track and the percentage label.
             function renderSlider(slider, percent = Number(slider.value)) {
-                const fill = (100 * slider.value) / slider.max;
+                const { min, max, value } = slider;
+                const fill = (100 * (value - min)) / (max - min);
                 slider.style.setProperty("--fill", `${fill}%`);
                 document.querySelector(`output[for="${slider.id}"]`).value =
                     `${Math.round(percent)}%`;
@@ -1892,6 +1928,54 @@
                 stepMistFrequency(MIST_FREQUENCY_STEP_HZ),
             );
 
+            // Fan speed
+            //------------------------------------------------------------------
+
+            // In percent, like the slider
+            let fanSpeed = 100;
+            let savedFanSpeed = 100;
+            let savingFanSpeed = false;
+            // Set when a save failed, since the change may still have been applied
+            let fanSpeedUnknown = false;
+
+            function setFanSpeed(config) {
+                // The slider's minimum also applies to a lower saved value
+                fanSpeedSlider.value = (config.fan_speed ?? 1) * 100;
+                fanSpeedSlider.disabled = false;
+                renderSlider(fanSpeedSlider);
+                fanSpeed = savedFanSpeed = Number(fanSpeedSlider.value);
+            }
+
+            // Sends one request at a time, like saveMistFrequency()
+            async function saveFanSpeed() {
+                if (savingFanSpeed) return;
+                savingFanSpeed = true;
+                try {
+                    while (fanSpeed !== savedFanSpeed) {
+                        const percent = fanSpeed;
+                        await request("/config", { fan_speed: percent / 100 });
+                        savedFanSpeed = percent;
+                    }
+                    showToast("Saved");
+                } catch (error) {
+                    // poll() reads it back from the terrarium
+                    fanSpeedUnknown = true;
+                    fanSpeedSlider.disabled = true;
+                    document.querySelector('output[for="fan-speed"]').value =
+                        "–";
+                    showToast(`Not saved: ${describeError(error)}`, true);
+                }
+                savingFanSpeed = false;
+                if (fanSpeedUnknown) poll();
+            }
+            fanSpeedSlider.addEventListener("input", () =>
+                renderSlider(fanSpeedSlider),
+            );
+            fanSpeedSlider.addEventListener("change", () => {
+                fanSpeed = Number(fanSpeedSlider.value);
+                saveFanSpeed();
+            });
+
             // Settings
             //------------------------------------------------------------------
 
@@ -1939,7 +2023,63 @@
             // Loading and polling
             //------------------------------------------------------------------
 
+            const MIST_FAULTS = {
+                high_voltage: "the mister disc isn't connected",
+                high_current: "the mister disc is shorted",
+                low_voltage: "the mister disc or its driver isn't working",
+            };
+
+            // @hardware is only there for version 2 boards
+            function getAlerts(hardware) {
+                const alerts = [];
+                if (!hardware) return alerts;
+                if (!hardware.power_ok) {
+                    alerts.push(
+                        `The USB power supply only provides ${hardware.vin.toFixed(1)} V, so the lights, mister and fan stay off. Use a USB-C PD supply with 9 V or more.`,
+                    );
+                }
+                if (hardware.water_low) {
+                    alerts.push(
+                        "Water is low. The mister stays off until you refill it.",
+                    );
+                }
+                if (hardware.mist_fault) {
+                    alerts.push(
+                        `The mister turned off because ${MIST_FAULTS[hardware.mist_fault] ?? "of a fault"}.`,
+                    );
+                }
+                const limit = `${Math.round(hardware.light_limit * 100)}%`;
+                if (hardware.led_temp === null) {
+                    alerts.push(
+                        `The light's temperature sensor isn't working, so the lights are limited to ${limit}.`,
+                    );
+                } else if (hardware.light_limit < 1) {
+                    alerts.push(
+                        `The lights are hot (${hardware.led_temp.toFixed(0)}°C), so they're dimmed to ${limit} of their setting.`,
+                    );
+                }
+                return alerts;
+            }
+
+            function renderAlerts(hardware) {
+                const alerts = getAlerts(hardware);
+                const element = $("alerts");
+                // Screen readers announce every change, so skip repeats
+                if (element.textContent === alerts.join("")) return;
+                element.hidden = alerts.length === 0;
+                element.replaceChildren(
+                    ...alerts.map((alert) => {
+                        const p = document.createElement("p");
+                        p.textContent = alert;
+                        return p;
+                    }),
+                );
+            }
+
             function renderState(state, requestTime) {
+                renderAlerts(state.hardware);
+                $("fan-speed-card").hidden = !state.hardware;
+
                 // Don't undo a change that the user just made
                 if (requestTime - lastControlTime > CONTROL_GRACE_MS) {
                     setSlider(lightSlider, state.actuators.lights);
@@ -1980,6 +2120,7 @@
                 fanSchedule.value = schedule?.fans ?? [];
                 setTimezone(config.timezone || DEFAULT_TIMEZONE);
                 setMistFrequency(config);
+                setFanSpeed(config);
                 renderTimeline();
                 // needed for first time setup
                 $("network").open = !config.wifi;
@@ -2009,6 +2150,11 @@
                         const config = await (await request("/config")).json();
                         mistFrequencyUnknown = false;
                         setMistFrequency(config);
+                    }
+                    if (fanSpeedUnknown) {
+                        const config = await (await request("/config")).json();
+                        fanSpeedUnknown = false;
+                        setFanSpeed(config);
                     }
                     renderClock();
                     setConnected(true);

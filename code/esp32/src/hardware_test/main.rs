@@ -1,6 +1,6 @@
 use esp_idf_hal::prelude::*;
-use std::time::Duration;
-use terralib::terrarium::{Terrarium, print_terrarium_info};
+use std::time::{Duration, Instant};
+use terralib::terrarium::{print_terrarium_info, Terrarium};
 use terrarium::real_terrarium::RealTerrarium;
 
 fn main() -> anyhow::Result<()> {
@@ -15,6 +15,7 @@ fn main() -> anyhow::Result<()> {
 
     let peripherals = Peripherals::take()?;
 
+    #[cfg(esp32c3)]
     let mut terrarium = RealTerrarium::new(
         peripherals.ledc,
         peripherals.pins.gpio0,
@@ -25,24 +26,60 @@ fn main() -> anyhow::Result<()> {
         peripherals.i2c0,
         peripherals.temp_sensor,
     )?;
+    #[cfg(esp32c6)]
+    let mut terrarium = RealTerrarium::new(
+        peripherals.ledc,
+        peripherals.adc1,
+        peripherals.pcnt0,
+        peripherals.i2c0,
+        peripherals.temp_sensor,
+        terrarium::real_terrarium::Pins {
+            vin_sense: peripherals.pins.gpio0,
+            led_temp: peripherals.pins.gpio1,
+            disc_vpk: peripherals.pins.gpio2,
+            disc_i: peripherals.pins.gpio3,
+            pd_sda: peripherals.pins.gpio4,
+            pd_scl: peripherals.pins.gpio5,
+            water: peripherals.pins.gpio6,
+            hv_en: peripherals.pins.gpio7,
+            disc_pwm: peripherals.pins.gpio10,
+            led_pwm: peripherals.pins.gpio11,
+            fan_en: peripherals.pins.gpio18,
+            fan_pwm: peripherals.pins.gpio19,
+            fan_tach: peripherals.pins.gpio20,
+            sda: peripherals.pins.gpio22,
+            scl: peripherals.pins.gpio23,
+        },
+    )?;
     print_terrarium_info(&mut terrarium);
 
     loop {
         terrarium.set_lights(0.5);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
         terrarium.set_lights(1.0);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
         terrarium.set_lights(0.0);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
 
         terrarium.set_fans(true);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
         terrarium.set_fans(false);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
 
         terrarium.set_mist(true);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
         terrarium.set_mist(false);
-        std::thread::sleep(Duration::from_secs(2));
+        run(&mut terrarium, Duration::from_secs(2));
+
+        print_terrarium_info(&mut terrarium);
+    }
+}
+
+// Like sleep, but keeps the terrarium updated.
+fn run(terrarium: &mut RealTerrarium, duration: Duration) {
+    let start = Instant::now();
+    while start.elapsed() < duration {
+        terrarium.update();
+        std::thread::sleep(Duration::from_millis(10));
     }
 }

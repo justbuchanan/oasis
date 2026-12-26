@@ -7,10 +7,18 @@ runner = "espflash flash --partition-table partitions.csv --monitor" # Select th
 # runner = "wokwi-server --chip esp32c3"
 rustflags = ["--cfg",  "espidf_time64"] # Extending time_t for ESP IDF 5: https://github.com/esp-rs/rust/issues/110
 
+# Version 2 boards. Build with MCU=esp32c6 and --target riscv32imac-esp-espidf.
+[target.riscv32imac-esp-espidf]
+linker = "ldproxy"
+# espflash 4 can't find the app descriptor because the release profile strips symbols
+runner = "espflash flash --partition-table partitions.csv --ignore_app_descriptor --monitor"
+rustflags = ["--cfg",  "espidf_time64"]
+
 [unstable]
 build-std = ["std", "panic_abort"]
 
 [env]
+# Default for version 1 boards. An environment variable overrides it.
 MCU="esp32c3"
 # Note: this variable is not used by the pio builder (`cargo build --features pio`)
 ESP_IDF_VERSION = "v5.4.1"

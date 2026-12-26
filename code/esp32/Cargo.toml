@@ -46,6 +46,10 @@ default = ["std", "esp-idf-svc/native"]
 std = ["alloc", "esp-idf-svc/binstart", "esp-idf-svc/std"]
 alloc = ["esp-idf-svc/alloc"]
 
+[lints.rust]
+# set by esp-idf-sys, see build.rs
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(esp32c3)", "cfg(esp32c6)"] }
+
 [dependencies]
 log = { version = "0.4", default-features = false }
 # using newer version of esp-idf-hal that includes fade support for leds

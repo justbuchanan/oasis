@@ -1,5 +1,8 @@
 //! Simple test program that blinks an led on gpio 4.
 
+#[cfg(not(esp32c3))]
+compile_error!("This program uses the pins of version 1 boards (esp32-c3)");
+
 use esp_idf_hal::gpio::*;
 use esp_idf_hal::peripherals::Peripherals;
 use std::time::Duration;

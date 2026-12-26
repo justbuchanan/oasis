@@ -26,6 +26,10 @@ pub struct TerrariumConfig {
     pub influxdb: Option<influxdb::Config>,
     // None means use the default. Read this with mist_frequency_hz().
     pub mist_frequency_hz: Option<u32>,
+    // Speed of a 4-pin fan when it's on, from 0 to 1. None means full speed. Only
+    // version 2 boards use it. Read this with fan_speed().
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan_speed: Option<f32>,
 }
 
 impl TerrariumConfig {
@@ -37,6 +41,7 @@ impl TerrariumConfig {
             timezone: None,
             influxdb: None,
             mist_frequency_hz: None,
+            fan_speed: None,
         }
     }
 
@@ -44,6 +49,11 @@ impl TerrariumConfig {
     // validated when it's loaded.
     pub fn mist_frequency_hz(&self) -> u32 {
         clamp_mist_frequency_hz(self.mist_frequency_hz.unwrap_or(MIST_FREQUENCY_DEFAULT_HZ))
+    }
+
+    // Clamped for the same reason as mist_frequency_hz().
+    pub fn fan_speed(&self) -> f32 {
+        self.fan_speed.unwrap_or(1.0).clamp(0.0, 1.0)
     }
 
     pub fn hostname(&self) -> &str {
@@ -259,6 +269,8 @@ pub struct TerrariumConfigUpdate {
     pub influxdb: Update<influxdb::Config>,
     #[serde(default, skip_serializing_if = "Update::is_no_change")]
     pub mist_frequency_hz: Update<u32>,
+    #[serde(default, skip_serializing_if = "Update::is_no_change")]
+    pub fan_speed: Update<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -351,6 +363,13 @@ impl TerrariumConfigUpdate {
             if hz != clamp_mist_frequency_hz(hz) {
                 return Err(anyhow!(
                     "mist_frequency_hz must be between {MIST_FREQUENCY_MIN_HZ} and {MIST_FREQUENCY_MAX_HZ}, got {hz}"
+                ));
+            }
+        }
+        if let Update::Set(speed) = self.fan_speed {
+            if !(0.0..=1.0).contains(&speed) {
+                return Err(anyhow!(
+                    "fan_speed must be between 0.0 and 1.0, got {speed}"
                 ));
             }
         }
@@ -719,6 +738,7 @@ mod config_update {
             timezone: Update::NoChange,
             influxdb: Update::NoChange,
             mist_frequency_hz: Update::NoChange,
+            fan_speed: Update::NoChange,
         };
         assert_eq!(upd, upd_expect);
     }
@@ -809,6 +829,17 @@ mod config_file {
         assert_eq!(cfg.schedule.as_ref().unwrap().mist.len(), 1);
         assert_eq!(cfg.mist_frequency_hz, None);
         assert_eq!(cfg.mist_frequency_hz(), MIST_FREQUENCY_DEFAULT_HZ);
+        assert_eq!(cfg.fan_speed(), 1.0);
+    }
+
+    #[test]
+    fn fan_speed_is_only_saved_when_set() {
+        let mut cfg: TerrariumConfig = serde_json::from_str(OLD_CONFIG).unwrap();
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("fan_speed"));
+        cfg.fan_speed = Some(0.5);
+        let json = serde_json::to_string(&cfg).unwrap();
+        let loaded: TerrariumConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.fan_speed(), 0.5);
     }
 
     #[test]

@@ -4,7 +4,7 @@ all: cad pcb code
 
 cad: cadquery build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
 pcb: mainboard ledboard pcb-v2
-code: build/code/oasis build/code/firmware build/code/demoserver
+code: build/code/oasis build/code/firmware build/code/firmware-v2 build/code/demoserver
 
 cadquery: build/cadquery/top.step build/cadquery/bottom.step build/cadquery/underplate.step build/cadquery/top_plug.step build/cadquery/mister_mount_cover.step build/cadquery/sensor_basket.step build/cadquery/oasis.glb
 gcode: build/cadquery/top.gcode build/cadquery/bottom.gcode build/cadquery/underplate.gcode build/cadquery/top_plug.gcode build/cadquery/sensor_basket.gcode
@@ -182,13 +182,22 @@ drc_ledboard: build/pcb/ledboard/drc_results.txt
 ################################################################################
 
 # These always run because cargo keeps track of what needs to be rebuilt.
-.PHONY: build/code/firmware build/code/oasis build/code/demoserver
+.PHONY: build/code/firmware build/code/firmware-v2 build/code/oasis build/code/demoserver
 
-# code that runs on esp32
+# code that runs on the esp32-c3 of version 1 boards
 build/code/firmware:
 	@mkdir -p $(@D)
 	cd code/esp32 && cargo build --release --bin oasis
 	cp code/esp32/target/riscv32imc-esp-espidf/release/oasis $@
+
+# code that runs on the esp32-c6 of version 2 boards
+V2_CARGO_ENV = MCU=esp32c6
+V2_CARGO_FLAGS = --release --bin oasis --target riscv32imac-esp-espidf
+
+build/code/firmware-v2:
+	@mkdir -p $(@D)
+	cd code/esp32 && $(V2_CARGO_ENV) cargo build $(V2_CARGO_FLAGS)
+	cp code/esp32/target/riscv32imac-esp-espidf/release/oasis $@
 
 build/code/binsize_info.txt: build/code/firmware
 	@mkdir -p $(@D)
@@ -199,6 +208,10 @@ build/code/binsize_info.txt: build/code/firmware
 .PHONY: deploy-to-esp32
 deploy-to-esp32:
 	cd code/esp32 && cargo run --release --bin oasis
+
+.PHONY: deploy-to-esp32-v2
+deploy-to-esp32-v2:
+	cd code/esp32 && $(V2_CARGO_ENV) cargo run $(V2_CARGO_FLAGS)
 
 # command-line client
 build/code/oasis:

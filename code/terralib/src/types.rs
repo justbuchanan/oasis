@@ -24,12 +24,69 @@ pub struct ActuatorValues {
     pub fans: bool,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+// Why the mister was turned off.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MistFault {
+    // The disc is probably shorted.
+    HighCurrent,
+    // The disc is probably unplugged.
+    HighVoltage,
+    // The disc is shorted or the driver isn't working.
+    LowVoltage,
+}
+
+// One step of a MistSweep.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct SweepPoint {
+    pub hz: u32,
+    // Average supply current of the disc driver, in mA.
+    pub ma: f32,
+    // Peak voltage of the disc driver, in volts.
+    pub vpk: f32,
+}
+
+// How the mister disc responds to different drive frequencies.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct MistSweep {
+    // The point with the most current.
+    pub peak_hz: u32,
+    pub peak_ma: f32,
+    pub points: Vec<SweepPoint>,
+}
+
+// Readings that only version 2 boards have.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct HardwareStatus {
+    // Supply voltage from USB.
+    pub vin: f32,
+    // False if the USB supply can't power the lights, fan, and mister.
+    pub power_ok: bool,
+    // Actual brightness, after fades and limits.
+    pub light_output: f32,
+    // Below 1 when the lights are dimmed because the LEDs are hot or their
+    // temperature is unknown.
+    pub light_limit: f32,
+    // Temperature of the LED board in Celsius. None if the sensor doesn't work.
+    pub led_temp: Option<f32>,
+    // None if the fan is off or was just turned on.
+    pub fan_rpm: Option<f32>,
+    pub water_low: bool,
+    pub mist_fault: Option<MistFault>,
+    // From the start of the latest misting. None if it didn't finish.
+    pub mist_sweep: Option<MistSweep>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TerrariumState {
     pub actuators: ActuatorValues,
     // TODO: use Result for the below two?
     pub sensors: Option<SensorValues>,
     pub cpu_temp: Option<f32>,
+    // Left out for version 1 boards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<HardwareStatus>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Copy, Clone)]

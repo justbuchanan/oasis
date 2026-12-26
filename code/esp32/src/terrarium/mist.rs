@@ -4,17 +4,18 @@
 //
 // It is possible to fry the mist driver circuit by making changes to the code
 // in this file. The mist driver circuit expects a 40% duty cycle ~108kHz
-// signal from gpio4 of the esp32. If you instead turn gpio4 fully on, the mist
-// driver mosfet will likely let out the magic smoke in a matter of several
-// seconds. The duty cycle and frequency can be adjusted to different values,
-// just don't turn gpio4 *fully on* for very long.
+// signal from gpio4 of the esp32 (gpio10 on version 2 boards). If you instead
+// turn that pin fully on, the mist driver mosfet will likely let out the magic
+// smoke in a matter of several seconds. The duty cycle and frequency can be
+// adjusted to different values, just don't turn the pin *fully on* for very long.
 //
 // !WARNING!
 
 use esp_idf_hal::delay::Ets;
-use esp_idf_hal::gpio::Gpio4;
-use esp_idf_hal::ledc::{CHANNEL0, LedcDriver, LedcTimerDriver, TIMER0, config::TimerConfig};
-use esp_idf_hal::sys::{EspError, esp, ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_stop};
+use esp_idf_hal::gpio::OutputPin;
+use esp_idf_hal::ledc::{config::TimerConfig, LedcDriver, LedcTimerDriver, CHANNEL0, TIMER0};
+use esp_idf_hal::peripheral::Peripheral;
+use esp_idf_hal::sys::{esp, ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_stop, EspError};
 use esp_idf_hal::units::Hertz;
 use terralib::config::clamp_mist_frequency_hz;
 
@@ -38,7 +39,7 @@ impl<'a> MistDriver<'a> {
     pub fn new(
         timer: TIMER0,
         channel: CHANNEL0,
-        pin: Gpio4,
+        pin: impl Peripheral<P = impl OutputPin> + 'a,
         frequency_hz: u32,
     ) -> Result<Self, EspError> {
         let frequency_hz = clamp_mist_frequency_hz(frequency_hz);
@@ -102,7 +103,7 @@ impl<'a> MistDriver<'a> {
         Ok(())
     }
 
-    // Drive gpio4 low.
+    // Drive the pin low.
     fn force_off(&mut self) -> Result<(), EspError> {
         self.channel.set_duty(0).or_else(|_| {
             // Fall back to disconnecting the pwm, with the pin idling low.
