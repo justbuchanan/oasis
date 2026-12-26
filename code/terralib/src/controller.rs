@@ -79,6 +79,7 @@ impl TerrariumController {
             .mist_frequency_hz
             .apply(&mut self.config.mist_frequency_hz);
         update.fan_speed.apply(&mut self.config.fan_speed);
+        update.light_levels.apply(&mut self.config.light_levels);
 
         match &update.schedule {
             Update::Set(schedule_update) => self
@@ -151,6 +152,7 @@ impl TerrariumController {
         }
 
         let mut terrarium = self.terrarium.lock().unwrap();
+        terrarium.set_light_levels(self.config.light_levels());
         if !self.external_light_control && act_val.lights != terrarium.get_lights() {
             terrarium.set_lights_with_fade(act_val.lights, 100);
         }
@@ -340,6 +342,30 @@ mod controller {
         assert_eq!(update(r#"{"fan_speed":0.4}"#), (true, 0.4));
         assert_eq!(update(r#"{"fan_speed":1.1}"#), (false, 0.4));
         assert_eq!(update(r#"{"fan_speed":null}"#), (true, 1.0));
+    }
+
+    #[test]
+    fn light_levels() {
+        let terrarium = Arc::new(Mutex::new(FakeTerrarium::new()));
+        let mut ctl = TerrariumController::new(terrarium.clone(), TerrariumConfig::default());
+        let mut update = |json: &str| {
+            let res = ctl.update_config(&serde_json::from_str(json).unwrap());
+            ctl.run().unwrap();
+            (res.is_ok(), terrarium.lock().unwrap().light_levels)
+        };
+
+        let levels = [0.0, 0.25, 0.5, 0.75, 1.0];
+        assert_eq!(update("{}"), (true, [1.0; 5]));
+        assert_eq!(
+            update(r#"{"light_levels":[0,0.25,0.5,0.75,1]}"#),
+            (true, levels)
+        );
+        // rejected, keeps the previous values
+        assert_eq!(update(r#"{"light_levels":[0,0,0,0,1.5]}"#), (false, levels));
+        assert_eq!(update(r#"{"light_levels":null}"#), (true, [1.0; 5]));
+        assert!(
+            serde_json::from_str::<TerrariumConfigUpdate>(r#"{"light_levels":[1,1]}"#).is_err()
+        );
     }
 
     #[test]

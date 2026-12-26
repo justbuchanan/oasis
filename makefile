@@ -4,7 +4,7 @@ all: cad pcb code
 
 cad: cadquery build/pcb/main/pcb.step build/pcb/ledboard/ledboard.step
 pcb: mainboard ledboard pcb-v2
-code: build/code/oasis build/code/firmware build/code/firmware-v2 build/code/demoserver
+code: build/code/oasis build/code/firmware build/code/firmware-v2 build/code/firmware-v2-oneboard build/code/demoserver
 
 cadquery: build/cadquery/top.step build/cadquery/bottom.step build/cadquery/underplate.step build/cadquery/top_plug.step build/cadquery/mister_mount_cover.step build/cadquery/sensor_basket.step build/cadquery/oasis.glb
 gcode: build/cadquery/top.gcode build/cadquery/bottom.gcode build/cadquery/underplate.gcode build/cadquery/top_plug.gcode build/cadquery/sensor_basket.gcode
@@ -182,7 +182,7 @@ drc_ledboard: build/pcb/ledboard/drc_results.txt
 ################################################################################
 
 # These always run because cargo keeps track of what needs to be rebuilt.
-.PHONY: build/code/firmware build/code/firmware-v2 build/code/oasis build/code/demoserver
+.PHONY: build/code/firmware build/code/firmware-v2 build/code/firmware-v2-oneboard build/code/oasis build/code/demoserver
 
 # code that runs on the esp32-c3 of version 1 boards
 build/code/firmware:
@@ -199,6 +199,13 @@ build/code/firmware-v2:
 	cd code/esp32 && $(V2_CARGO_ENV) cargo build $(V2_CARGO_FLAGS)
 	cp code/esp32/target/riscv32imac-esp-espidf/release/oasis $@
 
+# version 2 with everything on one board and a driver for each LED. This uses the same cargo target
+# directory as firmware-v2, so they can't be built at the same time.
+build/code/firmware-v2-oneboard: | build/code/firmware-v2
+	@mkdir -p $(@D)
+	cd code/esp32 && $(V2_CARGO_ENV) cargo build $(V2_CARGO_FLAGS) --features one-board
+	cp code/esp32/target/riscv32imac-esp-espidf/release/oasis $@
+
 build/code/binsize_info.txt: build/code/firmware
 	@mkdir -p $(@D)
 	cd code/esp32 && cargo espflash save-image --partition-table partitions.csv --chip esp32c3 --bin oasis /tmp/out.bin > /tmp/info.txt
@@ -212,6 +219,10 @@ deploy-to-esp32:
 .PHONY: deploy-to-esp32-v2
 deploy-to-esp32-v2:
 	cd code/esp32 && $(V2_CARGO_ENV) cargo run $(V2_CARGO_FLAGS)
+
+.PHONY: deploy-to-esp32-v2-oneboard
+deploy-to-esp32-v2-oneboard:
+	cd code/esp32 && $(V2_CARGO_ENV) cargo run $(V2_CARGO_FLAGS) --features one-board
 
 # command-line client
 build/code/oasis:

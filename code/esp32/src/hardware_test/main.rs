@@ -38,12 +38,23 @@ fn main() -> anyhow::Result<()> {
             led_temp: peripherals.pins.gpio1,
             disc_vpk: peripherals.pins.gpio2,
             disc_i: peripherals.pins.gpio3,
+            #[cfg(not(feature = "one-board"))]
             pd_sda: peripherals.pins.gpio4,
+            #[cfg(not(feature = "one-board"))]
             pd_scl: peripherals.pins.gpio5,
             water: peripherals.pins.gpio6,
             hv_en: peripherals.pins.gpio7,
             disc_pwm: peripherals.pins.gpio10,
-            led_pwm: peripherals.pins.gpio11,
+            #[cfg(not(feature = "one-board"))]
+            led_pwm: [peripherals.pins.gpio11.into()],
+            #[cfg(feature = "one-board")]
+            led_pwm: [
+                peripherals.pins.gpio11.into(),
+                peripherals.pins.gpio4.into(),
+                peripherals.pins.gpio5.into(),
+                peripherals.pins.gpio15.into(),
+                peripherals.pins.gpio17.into(),
+            ],
             fan_en: peripherals.pins.gpio18,
             fan_pwm: peripherals.pins.gpio19,
             fan_tach: peripherals.pins.gpio20,

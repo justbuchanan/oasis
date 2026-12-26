@@ -2,7 +2,8 @@
 //! runs on linux so some things can be tested without having to run on the
 //! esp32.
 //!
-//! usage: demoserver [v2]  (v2 acts like a version 2 board)
+//! usage: demoserver [v2|one-board]  (acts like a version 2 board, or one that also
+//! has the LEDs on it)
 
 use axum::{
     Json, Router,
@@ -30,11 +31,14 @@ async fn main() -> anyhow::Result<()> {
     log::info!("Starting oasis demoserver...");
 
     let mut terrarium = FakeTerrarium::new();
-    if std::env::args().nth(1).as_deref() == Some("v2") {
+    let board = std::env::args().nth(1);
+    let one_board = board.as_deref() == Some("one-board");
+    if one_board || board.as_deref() == Some("v2") {
         terrarium.state.hardware = Some(HardwareStatus {
             vin: 15.0,
             power_ok: true,
             light_limit: 1.0,
+            separate_leds: one_board,
             led_temp: Some(35.0),
             ..HardwareStatus::default()
         });

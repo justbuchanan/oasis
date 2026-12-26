@@ -13,6 +13,9 @@ pub const MIST_FREQUENCY_MAX_HZ: u32 = 114_000;
 
 const DEFAULT_HOSTNAME: &str = "oasis";
 
+// Number of LEDs in the lid.
+pub const LED_COUNT: usize = 5;
+
 pub fn clamp_mist_frequency_hz(hz: u32) -> u32 {
     hz.clamp(MIST_FREQUENCY_MIN_HZ, MIST_FREQUENCY_MAX_HZ)
 }
@@ -30,6 +33,11 @@ pub struct TerrariumConfig {
     // version 2 boards use it. Read this with fan_speed().
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan_speed: Option<f32>,
+    // Brightness of each LED relative to the others, from 0 to 1. The brightness
+    // of the lights is multiplied by it. None means they're all the same. Only
+    // one-board terrariums use it. Read this with light_levels().
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_levels: Option<[f32; LED_COUNT]>,
 }
 
 impl TerrariumConfig {
@@ -42,6 +50,7 @@ impl TerrariumConfig {
             influxdb: None,
             mist_frequency_hz: None,
             fan_speed: None,
+            light_levels: None,
         }
     }
 
@@ -54,6 +63,13 @@ impl TerrariumConfig {
     // Clamped for the same reason as mist_frequency_hz().
     pub fn fan_speed(&self) -> f32 {
         self.fan_speed.unwrap_or(1.0).clamp(0.0, 1.0)
+    }
+
+    // Clamped for the same reason as mist_frequency_hz().
+    pub fn light_levels(&self) -> [f32; LED_COUNT] {
+        self.light_levels
+            .unwrap_or([1.0; LED_COUNT])
+            .map(|level| level.clamp(0.0, 1.0))
     }
 
     pub fn hostname(&self) -> &str {
@@ -271,6 +287,8 @@ pub struct TerrariumConfigUpdate {
     pub mist_frequency_hz: Update<u32>,
     #[serde(default, skip_serializing_if = "Update::is_no_change")]
     pub fan_speed: Update<f32>,
+    #[serde(default, skip_serializing_if = "Update::is_no_change")]
+    pub light_levels: Update<[f32; LED_COUNT]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -370,6 +388,13 @@ impl TerrariumConfigUpdate {
             if !(0.0..=1.0).contains(&speed) {
                 return Err(anyhow!(
                     "fan_speed must be between 0.0 and 1.0, got {speed}"
+                ));
+            }
+        }
+        if let Update::Set(levels) = self.light_levels {
+            if !levels.iter().all(|level| (0.0..=1.0).contains(level)) {
+                return Err(anyhow!(
+                    "light_levels must be between 0.0 and 1.0, got {levels:?}"
                 ));
             }
         }
@@ -739,6 +764,7 @@ mod config_update {
             influxdb: Update::NoChange,
             mist_frequency_hz: Update::NoChange,
             fan_speed: Update::NoChange,
+            light_levels: Update::NoChange,
         };
         assert_eq!(upd, upd_expect);
     }
@@ -840,6 +866,23 @@ mod config_file {
         let json = serde_json::to_string(&cfg).unwrap();
         let loaded: TerrariumConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded.fan_speed(), 0.5);
+    }
+
+    #[test]
+    fn light_levels_survive_save_and_load() {
+        let mut cfg: TerrariumConfig = serde_json::from_str(OLD_CONFIG).unwrap();
+        assert_eq!(cfg.light_levels(), [1.0; LED_COUNT]);
+        assert!(
+            !serde_json::to_string(&cfg)
+                .unwrap()
+                .contains("light_levels")
+        );
+        cfg.light_levels = Some([0.0, 0.25, 0.5, 1.0, 1.0]);
+        let json = serde_json::to_string(&cfg).unwrap();
+        let loaded: TerrariumConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded, cfg);
+        cfg.light_levels = Some([-1.0, 2.0, 0.5, 1.0, 1.0]);
+        assert_eq!(cfg.light_levels(), [0.0, 1.0, 0.5, 1.0, 1.0]);
     }
 
     #[test]

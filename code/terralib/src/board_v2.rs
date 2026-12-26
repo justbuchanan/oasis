@@ -1,9 +1,9 @@
-//! Decision logic for the version 2 mainboard: power gating, LED derating, mister
+//! Decision logic for the version 2 boards: power gating, LED derating, mister
 //! fault checks, water level, and fan speed. It has no hardware access, so that
 //! it can be tested on the host. Resistor values are from pcb/v2/mainboard.
 
 use crate::config::{
-    MIST_FREQUENCY_DEFAULT_HZ, MIST_FREQUENCY_MAX_HZ, MIST_FREQUENCY_MIN_HZ,
+    LED_COUNT, MIST_FREQUENCY_DEFAULT_HZ, MIST_FREQUENCY_MAX_HZ, MIST_FREQUENCY_MIN_HZ,
     clamp_mist_frequency_hz,
 };
 use crate::types::{HardwareStatus, MistFault, MistSweep, SweepPoint};
@@ -49,6 +49,24 @@ const LED_SENSOR_FAULT_CAP: f32 = 0.3;
 const LED_TEMP_FILTER: Duration = Duration::from_secs(5);
 // The LEDs have to cool by this much before they get brighter.
 const LED_TEMP_HYSTERESIS: f32 = 1.0;
+
+// One-board terrariums have a thermistor next to LED1, which can read 20 C lower than
+// the hottest LED. These estimate how much hotter than the thermistor each LED gets,
+// in C. They're from a thermal model with poor airflow, not measured.
+const LED_RISE_BASE: [f32; LED_COUNT] = [0.2, -4.0, -5.3, -4.9, -1.5];
+// LED_RISE[j][i] is what LED j adds to LED i at full brightness.
+const LED_RISE: [[f32; LED_COUNT]; LED_COUNT] = [
+    [2.2, -9.1, -10.6, -10.4, -7.9],
+    [0.0, 12.0, 2.0, 0.9, -1.0],
+    [0.0, 1.8, 16.6, 3.6, 0.3],
+    [0.0, 0.0, 2.6, 18.3, 3.1],
+    [0.0, -1.5, -1.2, 2.4, 14.7],
+];
+// The board takes minutes to heat up. This also keeps the limit from oscillating.
+const LED_RISE_FILTER: Duration = Duration::from_secs(120);
+// Added to the temperature limits, since they apply to the hottest LED instead of
+// the thermistor. With all the LEDs on, this makes about the same limit.
+const LED_RISE_MARGIN: f32 = 10.0;
 
 const WATER_DEBOUNCE: Duration = Duration::from_secs(5);
 
@@ -157,9 +175,27 @@ fn led_derating(temp: f32) -> f32 {
     ((LED_OFF_TEMP - temp) / (LED_OFF_TEMP - LED_FULL_TEMP)).clamp(0.0, 1.0)
 }
 
+// How much hotter than the thermistor the hottest LED gets, if the LEDs stay on at
+// these brightnesses.
+fn hottest_led_rise(leds: &[f32; LED_COUNT]) -> f32 {
+    (0..LED_COUNT)
+        .map(|i| {
+            let added: f32 = leds
+                .iter()
+                .zip(&LED_RISE)
+                .map(|(led, row)| led * row[i])
+                .sum();
+            LED_RISE_BASE[i] + added
+        })
+        .fold(0.0, f32::max)
+}
+
 // Limits the brightness based on the LED board's thermistor.
 #[derive(Default)]
 struct LedThermal {
+    // Estimated difference between the hottest LED and the thermistor, smoothed. None
+    // if the thermistor's temperature is used as is.
+    rise: Option<f32>,
     // Smoothed. None before the first reading and when the sensor is broken.
     temp: Option<f32>,
     // Follows temp up right away, but down only after LED_TEMP_HYSTERESIS.
@@ -171,7 +207,8 @@ struct LedThermal {
 }
 
 impl LedThermal {
-    fn update(&mut self, mv: u16, now: Instant) {
+    // @leds is the brightness of each LED since the last update.
+    fn update(&mut self, mv: u16, leds: &[f32; LED_COUNT], now: Instant) {
         let Some(reading) = thermistor_temp(mv) else {
             self.good_since = None;
             let bad_since = *self.bad_since.get_or_insert(now);
@@ -198,9 +235,14 @@ impl LedThermal {
 
         let temp = match (self.temp, self.last_update) {
             (Some(temp), Some(last)) => {
-                let dt = (now - last).as_secs_f32();
-                let alpha = 1.0 - (-dt / LED_TEMP_FILTER.as_secs_f32()).exp();
-                temp + (reading - temp) * alpha
+                let smooth = |from: f32, to: f32, filter: Duration| {
+                    let dt = (now - last).as_secs_f32();
+                    from + (to - from) * (1.0 - (-dt / filter.as_secs_f32()).exp())
+                };
+                if let Some(rise) = &mut self.rise {
+                    *rise = smooth(*rise, hottest_led_rise(leds), LED_RISE_FILTER);
+                }
+                smooth(temp, reading, LED_TEMP_FILTER)
             }
             _ => {
                 self.derating_temp = reading;
@@ -214,9 +256,17 @@ impl LedThermal {
 
     fn limit(&self) -> f32 {
         match self.temp {
-            Some(_) => led_derating(self.derating_temp),
+            Some(_) => led_derating(match self.rise {
+                Some(rise) => self.derating_temp + rise - LED_RISE_MARGIN,
+                None => self.derating_temp,
+            }),
             None => LED_SENSOR_FAULT_CAP,
         }
+    }
+
+    // Temperature of the hottest LED, or the thermistor if that's not estimated.
+    fn hottest(&self) -> Option<f32> {
+        self.temp.map(|temp| temp + self.rise.unwrap_or(0.0))
     }
 
     fn apply(&self, brightness: f32) -> f32 {
@@ -520,6 +570,8 @@ pub struct Outputs {
     pub hv_en: bool,
     // LED drive, from 0 to 1.
     pub light: f32,
+    // The same, for each LED. Only for boards that can set them separately.
+    pub leds: [f32; LED_COUNT],
     // None if the fan is off, otherwise FAN_MIN_SPEED to 1.
     pub fan: Option<f32>,
     pub mist: bool,
@@ -538,6 +590,9 @@ pub struct BoardV2 {
     vin: f32,
     power: PowerGate,
     light: LightFade,
+    light_levels: [f32; LED_COUNT],
+    // From the latest outputs()
+    leds: [f32; LED_COUNT],
     led_thermal: LedThermal,
     water: WaterLevel,
     mist: MistGuard,
@@ -558,6 +613,8 @@ impl BoardV2 {
                 start: now,
                 duration: Duration::ZERO,
             },
+            light_levels: [1.0; LED_COUNT],
+            leds: [0.0; LED_COUNT],
             led_thermal: LedThermal::default(),
             water: WaterLevel::default(),
             mist: MistGuard::default(),
@@ -568,6 +625,13 @@ impl BoardV2 {
         }
     }
 
+    // For a board that has the LEDs on it, with a driver for each.
+    pub fn new_one_board(now: Instant) -> Self {
+        let mut board = Self::new(now);
+        board.led_thermal.rise = Some(0.0);
+        board
+    }
+
     pub fn request_light(&mut self, brightness: f32, fade: Duration, now: Instant) {
         self.light.set(brightness, fade, now);
     }
@@ -575,6 +639,10 @@ impl BoardV2 {
     // The brightness that was asked for, before any limits.
     pub fn requested_light(&self) -> f32 {
         self.light.to
+    }
+
+    pub fn set_light_levels(&mut self, levels: [f32; LED_COUNT]) {
+        self.light_levels = levels;
     }
 
     pub fn request_mist(&mut self, on: bool) {
@@ -602,7 +670,7 @@ impl BoardV2 {
     pub fn sample(&mut self, inputs: &Inputs, now: Instant) {
         self.vin = vin_volts(inputs.vin_sense_mv);
         self.power.update(self.vin, now);
-        self.led_thermal.update(inputs.led_temp_mv, now);
+        self.led_thermal.update(inputs.led_temp_mv, &self.leds, now);
         self.water.update(!inputs.water_pin_high, now);
         self.mist.check(inputs.disc_vpk_mv, inputs.disc_i_mv, now);
         let fan_on = self.outputs(now).fan.is_some();
@@ -612,13 +680,16 @@ impl BoardV2 {
     pub fn outputs(&mut self, now: Instant) -> Outputs {
         let powered = self.power.loads_allowed(now);
         self.mist.update(powered && !self.water.low, now);
+        let light = if powered {
+            self.led_thermal.apply(self.light.value(now))
+        } else {
+            0.0
+        };
+        self.leds = self.light_levels.map(|level| level * light);
         Outputs {
             hv_en: self.power.is_on(),
-            light: if powered {
-                self.led_thermal.apply(self.light.value(now))
-            } else {
-                0.0
-            },
+            light,
+            leds: self.leds,
             fan: (powered && self.fan_on).then_some(self.fan_speed.clamp(FAN_MIN_SPEED, 1.0)),
             mist: self.mist.running_since.is_some(),
             mist_frequency_hz: self
@@ -633,8 +704,9 @@ impl BoardV2 {
             vin: self.vin,
             power_ok: self.power.is_on(),
             light_output: outputs.light,
+            separate_leds: false, // the caller sets this
             light_limit: self.led_thermal.limit(),
-            led_temp: self.led_thermal.temp,
+            led_temp: self.led_thermal.hottest(),
             fan_rpm: self.tach.rpm,
             water_low: self.water.low,
             mist_fault: self.mist.fault,
@@ -728,6 +800,7 @@ mod tests {
                 Outputs {
                     hv_en: true,
                     light: 0.8,
+                    leds: [0.8; LED_COUNT],
                     fan: Some(1.0),
                     mist: true,
                     mist_frequency_hz: 108_000,
@@ -741,6 +814,19 @@ mod tests {
     }
 
     #[test]
+    fn light_levels_scale_the_light_and_its_limits() {
+        let mut sim = Sim::running();
+        sim.board.set_light_levels([0.0, 0.25, 0.5, 0.75, 1.0]);
+        let leds = sim.run(1.0).leds;
+        for (led, expected) in leds.into_iter().zip([0.0, 0.2, 0.4, 0.6, 0.8]) {
+            assert_near(led, expected, 0.001);
+        }
+        // hot LEDs turn everything off
+        sim.inputs.led_temp_mv = led_temp_mv(75.0);
+        assert_eq!(sim.run(60.0).leds, [0.0; LED_COUNT]);
+    }
+
+    #[test]
     fn everything_stays_off_on_a_5v_port() {
         let mut sim = Sim::new();
         sim.inputs.vin_sense_mv = VIN_5V;
@@ -750,6 +836,7 @@ mod tests {
         let off = Outputs {
             hv_en: false,
             light: 0.0,
+            leds: [0.0; LED_COUNT],
             fan: None,
             mist: false,
             mist_frequency_hz: 108_000,
@@ -840,6 +927,54 @@ mod tests {
 
         sim.inputs.led_temp_mv = led_temp_mv(40.0);
         assert_eq!(sim.run(60.0).light, 1.0);
+    }
+
+    // (levels, thermistor C, hottest LED C) at full brightness in a 35 C room, from the
+    // thermal model.
+    const ONE_BOARD_CASES: [([f32; LED_COUNT], f32, f32); 4] = [
+        ([1.0, 1.0, 1.0, 1.0, 1.0], 69.1, 78.6),
+        ([0.0, 1.0, 1.0, 1.0, 1.0], 56.4, 76.3),
+        ([0.0, 1.0, 1.0, 1.0, 0.0], 52.6, 70.5),
+        ([0.0, 0.0, 0.0, 1.0, 0.0], 46.7, 60.1),
+    ];
+
+    #[test]
+    fn hottest_led_estimate_matches_the_thermal_model() {
+        for (levels, thermistor, hottest) in ONE_BOARD_CASES {
+            assert_near(thermistor + hottest_led_rise(&levels), hottest, 0.6);
+        }
+        // never lower than the thermistor
+        assert_near(hottest_led_rise(&[0.0; LED_COUNT]), 0.2, 0.01);
+    }
+
+    // The board heats up when the lights are on, and the lights dim when it's hot.
+    #[test]
+    fn one_board_limit_settles_below_the_softening_temperature() {
+        const ROOM: f32 = 35.0;
+        for (levels, thermistor, hottest) in ONE_BOARD_CASES {
+            let mut sim = Sim::new();
+            sim.board = BoardV2::new_one_board(sim.now);
+            sim.board.set_light_levels(levels);
+            sim.board.request_light(1.0, Duration::ZERO, sim.now);
+            let mut temps = [ROOM; 2];
+            let mut light = 0.0;
+            let mut range = (f32::MAX, 0.0_f32);
+            for second in 0..3600 {
+                for (temp, full) in temps.iter_mut().zip([thermistor, hottest]) {
+                    *temp += (ROOM + (full - ROOM) * light - *temp) / 300.0;
+                }
+                sim.inputs.led_temp_mv = led_temp_mv(temps[0]);
+                light = sim.run(1.0).light;
+                assert!(temps[1] < 73.0, "{levels:?}: {temps:?}");
+                if second > 3000 {
+                    range = (range.0.min(light), range.1.max(light));
+                }
+            }
+            assert!(range.1 - range.0 < 0.03, "{levels:?} oscillates: {range:?}");
+            assert_near(sim.status().led_temp.unwrap(), temps[1], 2.0);
+            // Cool enough to not need dimming
+            assert_eq!(light == 1.0, hottest < 65.0, "{levels:?}: {light}");
+        }
     }
 
     #[test]

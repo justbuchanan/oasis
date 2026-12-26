@@ -27,10 +27,13 @@ use terralib::cancel_context::CancelContext;
 use terralib::config::{TerrariumConfig, TerrariumConfigUpdate, Update, WifiDetails};
 use terralib::controller::{terrarium_controller_main_loop, TerrariumController};
 use terralib::influxdb;
+use terralib::status_light::WifiStatus;
 use terralib::terrarium::{get_terrarium_state, print_terrarium_info};
 use terralib::types::{ActuatorOverrideSet, SensorValues, TerrariumState};
 use terrarium::effects;
 use terrarium::real_terrarium::RealTerrarium;
+#[cfg(feature = "one-board")]
+use terrarium::rgb_led::RgbLed;
 
 const INDEX_HTML: &str = include_str!("index.html");
 
@@ -58,6 +61,9 @@ const INFLUXDB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 // changes before the task gets to them, only the latest one matters.
 static WIFI_DETAILS_SIGNAL: Signal<CriticalSectionRawMutex, Option<WifiDetails>> = Signal::new();
 
+// For the status light.
+static WIFI_STATUS: Mutex<WifiStatus> = Mutex::new(WifiStatus::Connecting);
+
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     // It is necessary to call this function once. Otherwise some patches to the runtime
@@ -74,10 +80,12 @@ async fn main(spawner: Spawner) {
     // setup status led
     #[cfg(esp32c3)]
     let status_led_pin = peripherals.pins.gpio7;
-    #[cfg(esp32c6)]
+    #[cfg(all(esp32c6, not(feature = "one-board")))]
     let status_led_pin = peripherals.pins.gpio21;
+    #[cfg(not(feature = "one-board"))]
     let mut status_led =
         gpio::PinDriver::output(status_led_pin).expect("status_led should initialize");
+    #[cfg(not(feature = "one-board"))]
     status_led
         .set_low()
         .expect("driving status led should work");
@@ -127,12 +135,23 @@ async fn main(spawner: Spawner) {
             led_temp: peripherals.pins.gpio1,
             disc_vpk: peripherals.pins.gpio2,
             disc_i: peripherals.pins.gpio3,
+            #[cfg(not(feature = "one-board"))]
             pd_sda: peripherals.pins.gpio4,
+            #[cfg(not(feature = "one-board"))]
             pd_scl: peripherals.pins.gpio5,
             water: peripherals.pins.gpio6,
             hv_en: peripherals.pins.gpio7,
             disc_pwm: peripherals.pins.gpio10,
-            led_pwm: peripherals.pins.gpio11,
+            #[cfg(not(feature = "one-board"))]
+            led_pwm: [peripherals.pins.gpio11.into()],
+            #[cfg(feature = "one-board")]
+            led_pwm: [
+                peripherals.pins.gpio11.into(),
+                peripherals.pins.gpio4.into(),
+                peripherals.pins.gpio5.into(),
+                peripherals.pins.gpio15.into(),
+                peripherals.pins.gpio17.into(),
+            ],
             fan_en: peripherals.pins.gpio18,
             fan_pwm: peripherals.pins.gpio19,
             fan_tach: peripherals.pins.gpio20,
@@ -276,6 +295,12 @@ async fn main(spawner: Spawner) {
         spawner,
     ));
     spawner.must_spawn(wifi_management_task(wifi));
+    #[cfg(feature = "one-board")]
+    spawner.must_spawn(show_status(
+        RgbLed::new(peripherals.rmt.channel0, peripherals.pins.gpio21)
+            .expect("status led should initialize"),
+        controller.lock().unwrap().terrarium(),
+    ));
 
     // send initial wifi info based on the config file.
     WIFI_DETAILS_SIGNAL.signal(cfg_wifi_details);
@@ -556,6 +581,44 @@ async fn wifi_management_task(mut wifi: AsyncWifi<EspWifi<'static>>) {
                 }
             }
         };
+        *WIFI_STATUS.lock().unwrap() = wifi_status(&wifi);
+    }
+}
+
+fn wifi_status(wifi: &AsyncWifi<EspWifi<'static>>) -> WifiStatus {
+    if ap_started(wifi) {
+        WifiStatus::Setup
+    } else if sta_connection_ok(wifi) {
+        WifiStatus::Connected
+    } else {
+        WifiStatus::Connecting
+    }
+}
+
+// Shows the terrarium's status with the light in the lid. See status_light.rs for
+// what the colors mean.
+#[cfg(feature = "one-board")]
+#[embassy_executor::task]
+async fn show_status(
+    mut led: RgbLed<'static>,
+    terrarium: Arc<Mutex<dyn terralib::terrarium::Terrarium>>,
+) {
+    use terralib::status_light::{status_color, WHITE};
+    if let Err(err) = led.set(WHITE) {
+        log::error!("Error setting status led: {err}");
+    }
+    // The power supply and sensors take a few seconds to check
+    Timer::after(Duration::from_secs(3)).await;
+    loop {
+        let hardware = terrarium.lock().unwrap().hardware_status();
+        if let Some(hardware) = hardware {
+            let color = status_color(&hardware, *WIFI_STATUS.lock().unwrap());
+            // Set even if it hasn't changed, in case the light was unplugged.
+            if let Err(err) = led.set(color) {
+                log::error!("Error setting status led: {err}");
+            }
+        }
+        Timer::after(Duration::from_secs(1)).await;
     }
 }
 

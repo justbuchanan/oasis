@@ -4,6 +4,8 @@
 //
 // !WARNING! Don't turn gpio10 (disc_pwm) fully on. See mist.rs.
 
+#[cfg(feature = "one-board")]
+use crate::mcpwm::McpwmOutput;
 use crate::mist::MistDriver;
 use crate::sensors::Sensors;
 use esp_idf_hal::adc::{
@@ -15,7 +17,7 @@ use esp_idf_hal::adc::{
     ADC1,
 };
 use esp_idf_hal::delay::TickType;
-use esp_idf_hal::gpio::{self, ADCPin, IOPin, PinDriver};
+use esp_idf_hal::gpio::{self, ADCPin, AnyOutputPin, InputPin, OutputPin, PinDriver};
 use esp_idf_hal::i2c::{I2cConfig, I2cDriver, I2C0};
 use esp_idf_hal::ledc::{
     config::{Resolution, TimerConfig},
@@ -24,13 +26,19 @@ use esp_idf_hal::ledc::{
 use esp_idf_hal::pcnt::{
     PcntChannel, PcntChannelConfig, PcntControlMode, PcntCountMode, PcntDriver, PinIndex, PCNT0,
 };
-use esp_idf_hal::sys::{esp, gpio_reset_pin, EspError};
+use esp_idf_hal::peripheral::Peripheral;
+use esp_idf_hal::sys::EspError;
 use esp_idf_hal::temp_sensor::TempSensor;
 use esp_idf_hal::units::*;
+#[cfg(not(feature = "one-board"))]
+use esp_idf_hal::{
+    gpio::IOPin,
+    sys::{esp, gpio_reset_pin},
+};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use terralib::board_v2::{fan_pwm_duty, BoardV2, Inputs, Outputs, SAMPLE_INTERVAL};
-use terralib::config::MIST_FREQUENCY_DEFAULT_HZ;
+use terralib::config::{LED_COUNT, MIST_FREQUENCY_DEFAULT_HZ};
 use terralib::terrarium::Terrarium;
 use terralib::types::{HardwareStatus, SensorValues};
 
@@ -48,18 +56,33 @@ const PD_ADDRESS: u8 = 0x08;
 const PD_STATUS0_REGISTER: u8 = 0x00;
 const PD_TIMEOUT: TickType = TickType::new_millis(100);
 
+// One-board terrariums have a driver for each LED. Otherwise they share one.
+const LED_DRIVERS: usize = if cfg!(feature = "one-board") {
+    LED_COUNT
+} else {
+    1
+};
+
+#[cfg(feature = "one-board")]
+type FanPwm<'a> = McpwmOutput;
+#[cfg(not(feature = "one-board"))]
+type FanPwm<'a> = LedcDriver<'a>;
+
 // See the table in pcb/v2/README.md.
 pub struct Pins {
     pub vin_sense: gpio::Gpio0,
     pub led_temp: gpio::Gpio1,
     pub disc_vpk: gpio::Gpio2,
     pub disc_i: gpio::Gpio3,
+    // One-board terrariums have the PD chip on the same bus as the sensors.
+    #[cfg(not(feature = "one-board"))]
     pub pd_sda: gpio::Gpio4,
+    #[cfg(not(feature = "one-board"))]
     pub pd_scl: gpio::Gpio5,
     pub water: gpio::Gpio6,
     pub hv_en: gpio::Gpio7,
     pub disc_pwm: gpio::Gpio10,
-    pub led_pwm: gpio::Gpio11,
+    pub led_pwm: [AnyOutputPin; LED_DRIVERS],
     pub fan_en: gpio::Gpio18,
     pub fan_pwm: gpio::Gpio19,
     pub fan_tach: gpio::Gpio20,
@@ -111,9 +134,9 @@ pub struct RealTerrarium<'a> {
 
     hv_en: PinDriver<'a, gpio::Gpio7, gpio::Output>,
     mist: MistDriver<'a>,
-    led_pwm: LedcDriver<'a>,
+    led_pwm: [LedcDriver<'a>; LED_DRIVERS],
     fan_en: PinDriver<'a, gpio::Gpio18, gpio::Output>,
-    fan_pwm: LedcDriver<'a>,
+    fan_pwm: FanPwm<'a>,
 }
 
 impl<'a> RealTerrarium<'a> {
@@ -146,13 +169,32 @@ impl<'a> RealTerrarium<'a> {
                 .frequency(Hertz(LED_PWM_HZ))
                 .resolution(Resolution::Bits10),
         )?;
-        let led_pwm = LedcDriver::new(ledc.channel1, led_timer, pins.led_pwm)?;
-
-        let fan_timer = LedcTimerDriver::new(
-            ledc.timer2,
-            &TimerConfig::new().frequency(Hertz(FAN_PWM_HZ)),
-        )?;
-        let fan_pwm = LedcDriver::new(ledc.channel2, fan_timer, pins.fan_pwm)?;
+        #[cfg(not(feature = "one-board"))]
+        let (led_pwm, fan_pwm) = {
+            let [led] = pins.led_pwm;
+            let fan_timer = LedcTimerDriver::new(
+                ledc.timer2,
+                &TimerConfig::new().frequency(Hertz(FAN_PWM_HZ)),
+            )?;
+            (
+                [LedcDriver::new(ledc.channel1, led_timer, led)?],
+                LedcDriver::new(ledc.channel2, fan_timer, pins.fan_pwm)?,
+            )
+        };
+        #[cfg(feature = "one-board")]
+        let (led_pwm, fan_pwm) = {
+            let [led1, led2, led3, led4, led5] = pins.led_pwm;
+            (
+                [
+                    LedcDriver::new(ledc.channel1, &led_timer, led1)?,
+                    LedcDriver::new(ledc.channel2, &led_timer, led2)?,
+                    LedcDriver::new(ledc.channel3, &led_timer, led3)?,
+                    LedcDriver::new(ledc.channel4, &led_timer, led4)?,
+                    LedcDriver::new(ledc.channel5, &led_timer, led5)?,
+                ],
+                McpwmOutput::new(pins.fan_pwm.downgrade_output(), FAN_PWM_HZ)?,
+            )
+        };
 
         let mut fan_tach = PcntDriver::new(
             pcnt,
@@ -191,17 +233,26 @@ impl<'a> RealTerrarium<'a> {
 
         // The esp32-c6 has one i2c controller that works on these pins, so read
         // the PD chip once, then use the controller for the sensors.
-        if let Err(err) = log_pd_contract(&mut i2c, &mut pins.pd_sda, &mut pins.pd_scl) {
+        #[cfg(feature = "one-board")]
+        let pd_result = log_pd_contract(&mut i2c, &mut pins.sda, &mut pins.scl);
+        #[cfg(not(feature = "one-board"))]
+        let pd_result = log_pd_contract(&mut i2c, &mut pins.pd_sda, &mut pins.pd_scl);
+        if let Err(err) = pd_result {
             log::warn!("Error reading USB PD chip: {err}");
         }
         // Disconnect the PD pins from the i2c controller.
+        #[cfg(not(feature = "one-board"))]
         for pin in [pins.pd_sda.downgrade(), pins.pd_scl.downgrade()] {
             esp!(unsafe { gpio_reset_pin(gpio::Pin::pin(&pin)) })?;
         }
         let sensors = Sensors::new(i2c, pins.sda, pins.scl, temp_sensor)?;
 
         let now = Instant::now();
-        let mut board = BoardV2::new(now);
+        let mut board = if cfg!(feature = "one-board") {
+            BoardV2::new_one_board(now)
+        } else {
+            BoardV2::new(now)
+        };
         let outputs = board.outputs(now);
         Ok(Self {
             board,
@@ -262,9 +313,9 @@ impl<'a> RealTerrarium<'a> {
         if let Err(err) = self.mist.set_on(new.mist) {
             log::error!("Error turning mister on/off: {err}");
         }
-        if new.light != self.outputs.light {
-            match set_duty(&mut self.led_pwm, new.light) {
-                Ok(()) => self.outputs.light = new.light,
+        if new.leds != self.outputs.leds {
+            match self.set_leds(&new.leds) {
+                Ok(()) => (self.outputs.light, self.outputs.leds) = (new.light, new.leds),
                 Err(err) => log::error!("Error setting led duty cycle: {err}"),
             }
         }
@@ -276,8 +327,20 @@ impl<'a> RealTerrarium<'a> {
         }
     }
 
+    fn set_leds(&mut self, leds: &[f32; LED_COUNT]) -> Result<(), EspError> {
+        // If the LEDs share a driver, they all have the same brightness.
+        self.led_pwm
+            .iter_mut()
+            .zip(leds)
+            .try_for_each(|(pwm, led)| set_duty(pwm, *led))
+    }
+
     fn set_fan(&mut self, fan: Option<f32>) -> Result<(), EspError> {
-        set_duty(&mut self.fan_pwm, fan_pwm_duty(fan))?;
+        let duty = fan_pwm_duty(fan);
+        #[cfg(feature = "one-board")]
+        self.fan_pwm.set_duty(duty)?;
+        #[cfg(not(feature = "one-board"))]
+        set_duty(&mut self.fan_pwm, duty)?;
         self.fan_en.set_level(fan.is_some().into())
     }
 }
@@ -292,8 +355,8 @@ fn set_duty(channel: &mut LedcDriver, duty: f32) -> Result<(), EspError> {
 // whether to turn on the power.
 fn log_pd_contract(
     i2c: &mut I2C0,
-    sda: &mut gpio::Gpio4,
-    scl: &mut gpio::Gpio5,
+    sda: impl Peripheral<P = impl InputPin + OutputPin>,
+    scl: impl Peripheral<P = impl InputPin + OutputPin>,
 ) -> Result<(), EspError> {
     let config = I2cConfig::new().baudrate(100.kHz().into());
     let mut i2c = I2cDriver::new(i2c, sda, scl, &config)?;
@@ -325,6 +388,12 @@ impl<'a> Terrarium for RealTerrarium<'a> {
 
     fn get_lights(&self) -> f32 {
         self.board.requested_light()
+    }
+
+    fn set_light_levels(&mut self, levels: [f32; LED_COUNT]) {
+        if cfg!(feature = "one-board") {
+            self.board.set_light_levels(levels);
+        }
     }
 
     fn set_mist(&mut self, on: bool) {
@@ -372,7 +441,10 @@ impl<'a> Terrarium for RealTerrarium<'a> {
     }
 
     fn hardware_status(&self) -> Option<HardwareStatus> {
-        Some(self.board.status(&self.outputs))
+        Some(HardwareStatus {
+            separate_leds: cfg!(feature = "one-board"),
+            ..self.board.status(&self.outputs)
+        })
     }
 
     fn read_sensors(&mut self) -> Option<SensorValues> {

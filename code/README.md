@@ -37,6 +37,10 @@ The firmware supports two boards. The chip that it's built for decides which one
 - version 1 (ESP32-C3): the default. `make build/code/firmware`, `make deploy-to-esp32`
 - version 2 (ESP32-C6): `make build/code/firmware-v2`, `make deploy-to-esp32-v2`, or
   `MCU=esp32c6 cargo build --bin oasis --target riscv32imac-esp-espidf`
+- one board with a separate driver for each LED: `make build/code/firmware-v2-oneboard`,
+  `make deploy-to-esp32-v2-oneboard`, or add `--features one-board` to the command above. This board
+  isn't in the repo yet. The one in `pcb/v2/oneboard` has a single LED driver and the same pins as
+  the version 2 mainboard, so use the regular version 2 firmware on it.
 
 ### Re-compile when something changes using cargo-watch
 
@@ -57,7 +61,28 @@ The rules for these boards are in `terralib/src/board_v2.rs`:
 - The speed of a 4-pin fan can be set on the web page, or with `oasis config --config-json '{"fan_speed": 0.5}'`. The lowest is 0.2.
 
 The `hardware` field of `/state` has the readings. To try the web page's version 2 features on
-your computer, run `cd demoserver && cargo run v2`.
+your computer, run `cd demoserver && cargo run v2` (or `one-board`).
+
+#### One board with separate LED drivers
+
+The temperature sensor is next to LED1, so the firmware estimates how much hotter the hottest LED is
+and dims the lights when that's above 65 C. They're off at 80 C. The estimate is from a thermal model
+that hasn't been checked on a real board.
+
+Each LED can be dimmed compared to the others on the web page, or with
+`oasis config --config-json '{"light_levels": [1, 1, 0.5, 0, 1]}'`. The order is LED1-LED5: back
+right, right, front, front left, and back left, as seen from the front.
+
+The light in the lid shows the most important of these:
+
+| Color | Meaning |
+| --- | --- |
+| red | the mister turned off because of a fault, or the LED temperature sensor doesn't work |
+| amber | the USB supply can't power the lights, fan, and mister |
+| blue | water is low (only with a water level sensor) |
+| purple | it's hosting its own Wi-Fi network for setup |
+| white | starting, or connecting to Wi-Fi |
+| green | everything is ok |
 
 #### Comparing a wet and a dry disc
 

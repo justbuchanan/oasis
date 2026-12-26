@@ -1,4 +1,4 @@
-use crate::config::MIST_FREQUENCY_DEFAULT_HZ;
+use crate::config::{LED_COUNT, MIST_FREQUENCY_DEFAULT_HZ};
 use crate::types::{ActuatorValues, HardwareStatus, SensorValues, TerrariumState};
 
 // Interface for terrarium. One implementation of this is a dummy that allows
@@ -14,6 +14,9 @@ pub trait Terrarium {
     // done
     fn set_lights_with_fade(&mut self, val: f32, fade_ms: i32);
     fn get_lights(&self) -> f32;
+    // Brightness of each LED relative to the others. Does nothing if the LEDs
+    // can't be set separately.
+    fn set_light_levels(&mut self, _levels: [f32; LED_COUNT]) {}
 
     fn set_mist(&mut self, on: bool);
     fn get_mist(&self) -> bool;
@@ -119,6 +122,7 @@ pub struct FakeTerrarium {
     pub state: TerrariumState,
     pub mist_frequency: u32,
     pub fan_speed: f32,
+    pub light_levels: [f32; LED_COUNT],
 }
 
 impl FakeTerrarium {
@@ -135,6 +139,7 @@ impl FakeTerrarium {
             },
             mist_frequency: MIST_FREQUENCY_DEFAULT_HZ,
             fan_speed: 1.0,
+            light_levels: [1.0; LED_COUNT],
         }
     }
 }
@@ -154,6 +159,9 @@ impl Terrarium for FakeTerrarium {
     }
     fn get_lights(&self) -> f32 {
         self.state.actuators.lights
+    }
+    fn set_light_levels(&mut self, levels: [f32; LED_COUNT]) {
+        self.light_levels = levels;
     }
 
     fn set_mist(&mut self, on: bool) {

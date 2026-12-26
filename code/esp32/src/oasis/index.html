@@ -327,6 +327,9 @@
             .slider-label:first-child {
                 margin-top: 0;
             }
+            #light-levels {
+                margin-top: 0.75rem;
+            }
             .slider-label output {
                 margin-left: auto;
                 font-variant-numeric: tabular-nums;
@@ -1183,6 +1186,20 @@
                                 change speed.
                             </p>
                         </div>
+                        <!-- only shown for one-board terrariums -->
+                        <div class="card lights" id="light-levels-card" hidden>
+                            <h3>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-lights" /></svg
+                                >Light balance
+                            </h3>
+                            <div id="light-levels"></div>
+                            <p class="note">
+                                Dims each LED compared to the others. The
+                                brightness and schedule still apply to all of
+                                them.
+                            </p>
+                        </div>
                         <details class="card" id="network">
                             <summary>Wi-Fi and hostname</summary>
                             <form id="settings-form">
@@ -1976,6 +1993,79 @@
                 saveFanSpeed();
             });
 
+            // Light balance
+            //------------------------------------------------------------------
+
+            // As seen from the front, in the order of terralib's light_levels
+            const LED_NAMES = [
+                "Back right",
+                "Right",
+                "Front",
+                "Front left",
+                "Back left",
+            ];
+            const lightLevelSliders = LED_NAMES.map((name, i) => {
+                const slider = document.createElement("input");
+                slider.type = "range";
+                slider.id = `light-level-${i}`;
+                slider.min = 0;
+                slider.max = 100;
+                slider.step = 5;
+                slider.value = 100;
+                const label = document.createElement("label");
+                label.htmlFor = slider.id;
+                label.textContent = name;
+                const output = document.createElement("output");
+                output.htmlFor = slider.id;
+                const row = document.createElement("div");
+                row.className = "slider-label";
+                row.append(label, output);
+                $("light-levels").append(row, slider);
+                slider.addEventListener("input", () => renderSlider(slider));
+                slider.addEventListener("change", saveLightLevels);
+                return slider;
+            });
+
+            let lightLevelsChanged = false;
+            let savingLightLevels = false;
+            // Set when a save failed, since the change may still have been applied
+            let lightLevelsUnknown = false;
+
+            function setLightLevels(config) {
+                lightLevelSliders.forEach((slider, i) => {
+                    slider.disabled = false;
+                    setSlider(slider, config.light_levels?.[i] ?? 1);
+                });
+            }
+
+            // Sends one request at a time, like saveMistFrequency()
+            async function saveLightLevels() {
+                lightLevelsChanged = true;
+                if (savingLightLevels) return;
+                savingLightLevels = true;
+                try {
+                    while (lightLevelsChanged) {
+                        lightLevelsChanged = false;
+                        await request("/config", {
+                            light_levels: lightLevelSliders.map(
+                                (slider) => slider.value / 100,
+                            ),
+                        });
+                    }
+                    showToast("Saved");
+                } catch (error) {
+                    // poll() reads them back from the terrarium
+                    lightLevelsChanged = false;
+                    lightLevelsUnknown = true;
+                    for (const slider of lightLevelSliders) {
+                        slider.disabled = true;
+                    }
+                    showToast(`Not saved: ${describeError(error)}`, true);
+                }
+                savingLightLevels = false;
+                if (lightLevelsUnknown) poll();
+            }
+
             // Settings
             //------------------------------------------------------------------
 
@@ -2079,6 +2169,7 @@
             function renderState(state, requestTime) {
                 renderAlerts(state.hardware);
                 $("fan-speed-card").hidden = !state.hardware;
+                $("light-levels-card").hidden = !state.hardware?.separate_leds;
 
                 // Don't undo a change that the user just made
                 if (requestTime - lastControlTime > CONTROL_GRACE_MS) {
@@ -2121,6 +2212,7 @@
                 setTimezone(config.timezone || DEFAULT_TIMEZONE);
                 setMistFrequency(config);
                 setFanSpeed(config);
+                setLightLevels(config);
                 renderTimeline();
                 // needed for first time setup
                 $("network").open = !config.wifi;
@@ -2155,6 +2247,11 @@
                         const config = await (await request("/config")).json();
                         fanSpeedUnknown = false;
                         setFanSpeed(config);
+                    }
+                    if (lightLevelsUnknown) {
+                        const config = await (await request("/config")).json();
+                        lightLevelsUnknown = false;
+                        setLightLevels(config);
                     }
                     renderClock();
                     setConnected(true);

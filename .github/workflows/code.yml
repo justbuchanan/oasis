@@ -43,7 +43,7 @@ jobs:
     - name: install ldproxy
       run: cargo install ldproxy
 
-    # Includes the firmware for both board versions.
+    # Includes the firmware for every board version.
     - name: compile rust code
       run: make code
     - name: test rust code

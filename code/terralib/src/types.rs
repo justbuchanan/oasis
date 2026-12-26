@@ -65,10 +65,13 @@ pub struct HardwareStatus {
     pub power_ok: bool,
     // Actual brightness, after fades and limits.
     pub light_output: f32,
+    // True if each LED's brightness can be set separately.
+    pub separate_leds: bool,
     // Below 1 when the lights are dimmed because the LEDs are hot or their
     // temperature is unknown.
     pub light_limit: f32,
-    // Temperature of the LED board in Celsius. None if the sensor doesn't work.
+    // Temperature of the LED board in Celsius. On one-board terrariums, this is an
+    // estimate for the hottest LED. None if the sensor doesn't work.
     pub led_temp: Option<f32>,
     // None if the fan is off or was just turned on.
     pub fan_rpm: Option<f32>,
