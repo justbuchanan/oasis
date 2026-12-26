@@ -269,7 +269,7 @@ update-website-photos: pcb
 ################################################################################
 
 PCB_V2_OUTPUTS=schematic.pdf erc.txt drc.txt board.step board.glb front3d.png back3d.png gerbers.zip
-pcb-v2: $(foreach b,mainboard ledboard,$(addprefix build/pcb/v2/$(b)/,$(PCB_V2_OUTPUTS)))
+pcb-v2: $(foreach b,mainboard ledboard oneboard,$(addprefix build/pcb/v2/$(b)/,$(PCB_V2_OUTPUTS)))
 
 define PCB_V2_RULES
 build/pcb/v2/$(1)/%: BOARD=pcb/v2/$(1)/$(1).kicad_pcb
@@ -278,7 +278,7 @@ $(addprefix build/pcb/v2/$(1)/,$(PCB_V2_OUTPUTS)): $(wildcard pcb/v2/$(1)/*.kica
 build/pcb/v2/$(1):
 	mkdir -p $$@
 endef
-$(foreach b,mainboard ledboard,$(eval $(call PCB_V2_RULES,$(b))))
+$(foreach b,mainboard ledboard oneboard,$(eval $(call PCB_V2_RULES,$(b))))
 
 build/pcb/v2/%/schematic.pdf:
 	kicad-cli sch export pdf --output $@ $(SCH)

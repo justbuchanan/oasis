@@ -10,7 +10,7 @@ import os
 import cadquery as cq
 
 import dimensions as v1
-from util import box, cylinder, union_all
+from util import box, cylinder, union_all, wedge
 from v2 import dims as dim
 
 _BUILD_DIR = os.path.join(
@@ -39,6 +39,13 @@ def ledboard():
     # flipping it over mirrors the angles of the leds
     board = board.rotate_x(180).translate((0, 0, v1.ledboard_th))
     return board.rotate_z(v1.led0_angle_deg)
+
+
+def oneboard():
+    """LEDs and electronics on one board, with the leds facing down and the USB-C port
+    at the back. The bottom of the pcb is at z=0."""
+    board = _load_kicad_board("oneboard", origin=(100, 100))
+    return board if board is not None else _approximate_oneboard()
 
 
 def _load_kicad_board(name, origin):
@@ -74,3 +81,15 @@ def _approximate_mainboard():
     ]
     below = [box(w, d, h, at=(x, y, -h)) for x, y, w, d, h in connectors]
     return union_all(pcb, [usb, esp32, *below])
+
+
+def _approximate_oneboard():
+    th = v1.mainboard_th
+    pcb = cylinder(70, th).union(wedge(88, th, 102).rotate_z(218))
+    pcb = pcb.cut(cylinder(47, th)).cut(box(20, 80, th, at=(76, 0, 0)))
+    sink = box(11, 35.5, 25, at=(59.5, 0, th))
+    sinks = [sink.rotate_z(a) for a in (42, 108, 145.1, 182.2, 219.4, 256.6, 318)]
+    leds = [box(3.5, 3.5, 2.3, at=(57.5, 0, -2.3)).rotate_z(a) for a in dim.led_angles]
+    usb = box(7.4, 9, 3.2, at=(84.5, 0, th)).rotate_z(dim.usb_angle)
+    esp32 = box(18, 25.5, 3.2, at=(77.15, 0, th)).rotate_z(309)
+    return union_all(pcb, [*sinks, *leds, usb, esp32])

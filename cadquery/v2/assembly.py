@@ -12,8 +12,16 @@ from hardware.sensor_board import SensorBoard
 from util import box
 from v2 import dims as dim
 from v2.boards import ledboard, mainboard
+from v2.boards import oneboard as oneboard_pcb
 from v2.collar import Base, Collar, FalseBottomBase, FalseBottomGrate
 from v2.cover import Cover, Crown, dock_bar_h, dock_r, dock_z
+from v2.oneboard import (
+    OneBoardCover,
+    OneBoardTray,
+    board_top_z,
+    board_z,
+    screw_at,
+)
 from v2.purchased import (
     Fan4010,
     Gasket,
@@ -62,7 +70,12 @@ PRINTED_PARTS = {
 }
 
 
-def terrarium_items():
+# These replace the parts with the same names if everything is on one board
+ONE_BOARD_PRINTED_PARTS = {"cover": OneBoardCover, "tray": OneBoardTray}
+
+
+def terrarium_items(one_board=False):
+    """`one_board` puts the LEDs and the rest of the electronics on the same board."""
     items = []
 
     def add(name, shape, material, lift):
@@ -81,21 +94,32 @@ def terrarium_items():
     # lid, from the bottom up
     add("collar", Collar().shape, "print", 1)
     add("gasket", Gasket().shape, "silicone", 0.5)
-    add("tray", Tray().shape, "print_grey", 2)
+    tray = OneBoardTray() if one_board else Tray()
+    add("tray", tray.shape, "print_grey", 2)
     add("exhaust_flap", ExhaustFlap().closed(), "print", 2.5)
 
     optic = LedOptic()
     optic_shape = optic.shape.rotate_z(90).translate((v1.ledboard_center_r, 0, 0))
     for i, angle in enumerate(dim.led_angles):
-        shape = up(optic_shape.rotate_z(angle), dim.tray_floor_z)
+        optic_z = board_z - optic.h if one_board else dim.tray_floor_z
+        shape = up(optic_shape.rotate_z(angle), optic_z)
         add(f"optic{i}", shape, "clear", 2.6)
-    board = ledboard().rotate_z(dim.ledboard_rotation_angle)
-    add("ledboard", up(board, dim.tray_floor_z + optic.h), "aluminum", 3.1)
-
-    heatsink = HeatSink().shape.translate((dim.heatsink_r, 0, 0))
-    heatsink_z = dim.tray_floor_z + optic.h + v1.ledboard_th
-    for i, angle in enumerate(dim.heatsink_angles):
-        add(f"heatsink{i}", up(heatsink.rotate_z(angle), heatsink_z), "aluminum", 3.3)
+    if one_board:
+        add("oneboard", up(oneboard_pcb(), board_z), "pcb", 3.1)
+        at = (*screw_at[:2], board_top_z + screw_head_h)
+        add("oneboard_screw", m3_screw(6).rotate_x(180).translate(at), "metal", 3.4)
+    else:
+        board = ledboard().rotate_z(dim.ledboard_rotation_angle)
+        add("ledboard", up(board, dim.tray_floor_z + optic.h), "aluminum", 3.1)
+        heatsink = HeatSink().shape.translate((dim.heatsink_r, 0, 0))
+        heatsink_z = dim.tray_floor_z + optic.h + v1.ledboard_th
+        for i, angle in enumerate(dim.heatsink_angles):
+            add(
+                f"heatsink{i}",
+                up(heatsink.rotate_z(angle), heatsink_z),
+                "aluminum",
+                3.3,
+            )
 
     sensor = SensorBoard().shape.rotate_z(90).translate((0, 0, sensor_z))
     add("sensor", at_sensor(sensor), "purple", 1.35)
@@ -112,14 +136,16 @@ def terrarium_items():
     add("fan", place_fan(fan.shape), "fan", 3.7)
     add("fan_rotor", place_fan(fan.rotor()), "fan_rotor", 3.7)
 
-    add("mainboard", up(mainboard(), dim.mainboard_z), "pcb", 3.7)
-    screw_z = dim.mainboard_z + v1.mainboard_th + screw_head_h
-    screw = m3_screw(10).rotate_x(180)
-    for i, y in enumerate(mainboard_clamp_y):
-        at = (mainboard_clamp_x, y, screw_z)
-        add(f"mainboard_screw{i}", screw.translate(at), "metal", 4.1)
+    if not one_board:
+        add("mainboard", up(mainboard(), dim.mainboard_z), "pcb", 3.7)
+        screw = m3_screw(10).rotate_x(180)
+        screw_z = dim.mainboard_z + v1.mainboard_th + screw_head_h
+        for i, y in enumerate(mainboard_clamp_y):
+            at = (mainboard_clamp_x, y, screw_z)
+            add(f"mainboard_screw{i}", screw.translate(at), "metal", 4.1)
 
-    add("cover", Cover().shape, "print", 5)
+    cover = OneBoardCover() if one_board else Cover()
+    add("cover", cover.shape, "print", 5)
     # Rough size of a small 2-pin connector and its plug. The wire on one side goes
     # through the Cover to the mainboard, and the other goes to the mister.
     plug = box(6, 18, 5, at=(dock_r - 5, 0, dock_z + dock_bar_h))
@@ -165,9 +191,9 @@ COLORS = {
 }
 
 
-def terrarium(explode=30):
+def terrarium(explode=30, one_board=False):
     asm = cq.Assembly()
-    for item in terrarium_items():
+    for item in terrarium_items(one_board):
         color = COLORS.get(item.material, cq.Color("gray"))
         loc = cq.Location((0, 0, item.lift * explode))
         asm.add(item.shape, name=item.name, color=color, loc=loc)

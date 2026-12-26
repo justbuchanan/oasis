@@ -215,7 +215,7 @@ class Tray(Part):
         slot = box(*sensor_plug, 10, at=(0, sensor_pins_y, dim.tray_bottom_z - 1))
         return tray.cut(at_sensor(slot))
 
-    def _add_cable_cleats(self, tray):
+    def _add_cable_cleats(self, tray, angles=None):
         """Two pairs of posts to wrap extra cable around, next to the fan and under the
         mainboard. The tops are wider so that the cable stays on."""
         z = dim.tray_floor_z
@@ -223,7 +223,7 @@ class Tray(Part):
         post = cylinder(r, h, at=(0, 0, z))
         top = cone(r, top_r, top_r - r, at=(0, 0, z + h - (top_r - r)))
         post = post.union(top).union(cylinder(top_r, 1.2, at=(0, 0, z + h)))
-        posts = [post.translate(polar(80, a)) for a in cleat_angles]
+        posts = [post.translate(polar(80, a)) for a in angles or cleat_angles]
         return union_all(tray, posts)
 
     def _add_screw_posts(self, tray):

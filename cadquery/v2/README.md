@@ -19,9 +19,16 @@ cq-cli --infile cadquery/oasis.py --expression="v2_terrarium(explode=30)" --outf
 | `tank.py` | `Tank` (lifts out of the lid) and `MistCap` (holds the mister and wicks) |
 | `collar.py` | `Collar` (keeps the lid in place, feet, air jets, humidity sensor), `Base`, `FalseBottomBase`, and `FalseBottomGrate` |
 | `purchased.py` | Glass, fan, gasket, and felt wicks |
-| `boards.py` | Mainboard and LED board |
+| `boards.py` | Mainboard, LED board, and the version with everything on one board |
+| `oneboard.py` | `Tray` and `Cover` for the one-board version |
 | `templates.py` | Full-size cutting templates for the wicks |
 | `assembly.py` | Full assembly and `PRINTED_PARTS` |
+
+## One board
+
+`v2_terrarium(one_board=True)` shows the version with the LEDs and electronics on [one board](../../pcb/v2/README.md#one-board). Print the `Tray` and `Cover` from `ONE_BOARD_PRINTED_PARTS`. The other parts are the same. Export its board with `make build/pcb/v2/oneboard/board.step`.
+
+The board is held by four clips, one M3x6 screw at the back, and three posts underneath. It drops straight in from the top. The USB-C port is lower than on the mainboard.
 
 ## Purchased parts that differ from v1
 

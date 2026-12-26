@@ -214,21 +214,24 @@ class Cover(Part):
         # Near the top, so that it's never under water. A 2-pin JST PH plug fits through.
         wire = box(6.8, 6, 5.6, at=(x1 - 4, w / 2 + 1, plate_z - 5.8))
 
-        # peg that goes into the hole in the mainboard, and holds the board down
-        y = dim.mainboard_hole_y
-        pcb_top = dim.mainboard_z + v1.mainboard_th
-        peg = cylinder(2.8, plate_z - pcb_top, at=(0, y, pcb_top + 0.1))
-        peg = peg.union(cylinder(1.45, 2, at=(0, y, pcb_top - 1.4)))
-        peg = peg.union(cone(0.8, 1.45, 1.2, at=(0, y, pcb_top - 2.6)))
-
         # keeps the fan in its slot
         fan_top = dim.tray_floor_z + dim.fan_size + 0.5
         fan_stop = box(
             3, 12, plate_z - fan_top, at=(dim.fan_x + dim.fan_h / 2, 0, fan_top)
         )
-        cover = union_all(cover, [outer, place_dock(shelf), peg, fan_stop])
+        parts = [outer, place_dock(shelf), fan_stop, *self._board_pegs()]
+        cover = union_all(cover, parts)
         cover = cut_all(cover, [inner, place_dock(shelf_hollow), place_dock(wire)])
         return union_all(cover, [*self._key_ribs(), *[place_dock(b) for b in bars]])
+
+    def _board_pegs(self):
+        """Peg that goes into the hole in the mainboard, and holds the board down."""
+        y = dim.mainboard_hole_y
+        plate_z = dim.cover_top_z - dim.cover_plate_th
+        pcb_top = dim.mainboard_z + v1.mainboard_th
+        peg = cylinder(2.8, plate_z - pcb_top, at=(0, y, pcb_top + 0.1))
+        peg = peg.union(cylinder(1.45, 2, at=(0, y, pcb_top - 1.4)))
+        return [peg.union(cone(0.8, 1.45, 1.2, at=(0, y, pcb_top - 2.6)))]
 
     def _funnel_profile(self, inset, top_z):
         """Solid shape of the outside of the funnel, or the inside if `inset` is the
