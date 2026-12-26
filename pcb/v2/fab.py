@@ -25,6 +25,10 @@ PART_ROTATIONS = {
     "C7420376": 270,  # SRV05-4
     "C7420331": 180,  # B5819WS
     "C7420334": 180,  # BAV21WS
+    "C158012": 180,  # JST XH 2-pin
+    "C131337": 180,  # JST PH 2-pin
+    "C131339": 180,  # JST PH 3-pin
+    "C240840": 180,  # fan header
 }
 LAYERS = {
     2: "F.Cu,F.Mask,F.Paste,F.SilkS,Edge.Cuts,B.Mask",

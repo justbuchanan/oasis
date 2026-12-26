@@ -58,6 +58,7 @@ def _approximate_mainboard():
     notch = box(66, 24, v1.mainboard_th, at=(0, dim.mainboard_back_y + 12, 0))
     pcb = pcb.cut(notch)
     pcb = pcb.cut(cylinder(1.6, 5, at=(0, dim.mainboard_hole_y, 0)))
+    pcb = pcb.cut(cylinder(1.6, 5, at=(0, -86, 0)))
     usb = box(9, 7.4, 3.2, at=(0, -87, v1.mainboard_th))
     usb = usb.rotate_z(dim.usb_angle - 270)
     esp32 = box(25.5, 18, 3.2, at=(side_x - 12.75, -65, v1.mainboard_th))

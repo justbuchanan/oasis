@@ -24,7 +24,7 @@ gives a shell with the right versions.
 | 6 | WATER | water level input |
 | 7 | HV_EN | turns on the 21.5 V supply |
 | 9 | BUTTON | button, also the boot strap |
-| 10 | DISC_PWM | disc drive, 98-118 kHz, 40% duty |
+| 10 | DISC_PWM | disc drive, 102-114 kHz, 40% duty |
 | 11 | LED_PWM | LED dimming |
 | 12, 13 | USB | programming |
 | 18 | FAN_EN | fan supply |
