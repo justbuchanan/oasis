@@ -17,31 +17,32 @@ class Tank(Part):
     the waterline, the corners of the floor are sloped, and there are no holes or
     grooves below the waterline.
 
-    Printed right side up, without supports.
+    Printed right side up, without supports. The bars of the handles are 34mm bridges.
     """
 
     chimney_bottom_r = 20
     # top of the chimney, inside and outside
     bore_top_r = 6.2
     head_r = 11.5
-    rim_r = dim.well_upper_r + 0.3
     # angles of the overflow slots, in between the wicks and bayonet lugs
     overflow_angles = (90, 270)
 
     def __init__(self):
-        inset = dim.well_th + dim.tank_gap
-        self.lower_r = dim.well_lower_r - inset
-        self.upper_r = dim.well_upper_r - inset
+        self.lower_r = dim.funnel_tip_r - dim.funnel_tip_th - dim.tank_gap
+        self.upper_r = dim.funnel_r - dim.funnel_th - dim.tank_gap
         self.bottom_z = dim.tray_floor_z
         self.top_z = dim.tank_top_z
-        self.cone_z = dim.well_cone_z + 1.6
+        # height where it starts to get wider, the same distance from the funnel
+        inset = (dim.funnel_th + dim.tank_gap) * 2**0.5
+        self.cone_z = self.lower_r - (dim.funnel_tip_r - dim.funnel_cone_z - inset)
 
     def _build(self):
         tank = self._bowl().union(self._chimney())
         tank = tank.cut(self._chimney_bore())
         tank = tank.cut(oring_12x3(tol=0.1).translate((0, 0, dim.mister_seat_z + 0.2)))
-        tank = union_all(tank, [*self._bayonet_lugs(), self._fill_post()])
-        return cut_all(tank, self._overflow())
+        tank = union_all(tank, [*self._bayonet_lugs(), self._fill_post(), self._key()])
+        tank = union_all(tank, self._handles())
+        return cut_all(tank, [*self._overflow(), self._wire_notch()])
 
     def _bowl(self):
         th = dim.tank_wall_th
@@ -54,9 +55,6 @@ class Tank(Part):
             .hLineTo(self.lower_r)
             .vLineTo(self.cone_z)
             .line(rise, rise)
-            # the rim covers the gap between the well and the cover
-            .vLineTo(self.top_z - 3.9)
-            .lineTo(self.rim_r, self.top_z - 1.2)
             .vLineTo(self.top_z)
             .hLineTo(self.upper_r - th)
             .vLineTo(self.cone_z + rise + th * 0.4)
@@ -122,6 +120,52 @@ class Tank(Part):
         slot = box(10, 7, 3.5, at=(self.head_r - 3, 0, dim.water_z))
         return [slot.rotate_z(a) for a in self.overflow_angles]
 
+    def _key(self):
+        """Tab that fits between two ribs on the Cover's funnel"""
+        # the bottom edge is parallel to the funnel
+        flare = dim.funnel_r - dim.funnel_flare_z - (dim.funnel_th + 1) * 2**0.5
+        r0, r1 = self.upper_r - 0.5, dim.funnel_top_r - 1.2
+        w = dim.tank_key_w
+        key = (
+            cq.Workplane("XZ")
+            .moveTo(r0, r0 - flare)
+            .lineTo(r1, r1 - flare)
+            .vLineTo(self.top_z)
+            .hLineTo(r0)
+            .close()
+            .extrude(w / 2, both=True)
+        )
+        return key.rotate_z(dim.tank_key_angle)
+
+    def _wire_notch(self):
+        """Lets the mister's wires get over the rim, underneath the Crown"""
+        notch = box(12, 6, 4, at=(self.upper_r, 0, self.top_z - 3))
+        return notch.rotate_z(dim.mister_dock_angle)
+
+    def _handles(self):
+        """Two bars near the top to lift it out by. They're above the water, and the
+        Crown's grip clears them at any angle."""
+        inner_r = self.upper_r - dim.tank_wall_th
+        r0, r1 = 37.5, 42
+        z0, z1 = 38.2, 42.2
+        # half of the length of the flat part in the middle
+        flat = 17
+        end = 30
+        bar = (
+            cq.Workplane("YZ")
+            .moveTo(flat, z0)
+            .lineTo(end, z0 - (end - flat))
+            .vLineTo(z1)
+            .hLineTo(-end)
+            .vLineTo(z0 - (end - flat))
+            .lineTo(-flat, z0)
+            .close()
+            .extrude(r1 - r0)
+            .translate((r0, 0, 0))
+            .intersect(cylinder(inner_r + 0.5, 60, at=(0, 0, 0)))
+        )
+        return [bar.rotate_z(dim.mister_dock_angle + a) for a in (90, 270)]
+
     def _fill_post(self):
         """The tank is full enough when the tip is covered. This isn't a mark on the
         wall because that would make it harder to print watertight."""
@@ -131,8 +175,7 @@ class Tank(Part):
 
 class MistCap(Part):
     """Twist-lock cap that holds the mister and wicks on top of the Tank's
-    chimney. It stops at a fixed height, so it can't be overtightened. Also the
-    handle for lifting out the Tank.
+    chimney. It stops at a fixed height, so it can't be overtightened.
 
     z=0 is the bottom edge.
     """

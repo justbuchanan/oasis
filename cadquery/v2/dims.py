@@ -28,11 +28,14 @@ cover_plate_th = 3
 cover_bore_r = 94.5
 assert cover_r < 104, "Too big to print on a prusa i3"
 
-# Gasket between the glass and the Cover. It also covers the seam between the
-# Cover and the Tray.
-gasket_inner_r = 93
-gasket_outer_r = 101
-gasket_th = 1
+# The Crown sits in a tapered opening in the top
+crown_r = 60
+
+# Adhesive foam tape between the glass and the Cover, 1/4" x 1/8". It sits in a
+# groove so that it's centered on the glass and stays on the Cover.
+gasket_inner_r = 95.7
+gasket_w = v1.INCH / 4
+gasket_groove_depth = 1.9
 
 # Tray
 # ------------------------------------------------------------------------------
@@ -41,6 +44,12 @@ tray_floor_th = 2
 tray_floor_z = tray_bottom_z + tray_floor_th
 tray_r = 91.5
 tray_wall_th = 2.2
+# rim that the Cover sits on
+tray_flange_r = cover_bore_r - 0.4
+tray_flange_top_z = cover_bottom_z + 3
+# Above the rim, everything on the Tray has to fit inside of this to get past the
+# Cover's ledge. The fan and exhaust are exceptions, and have gaps in the ledge.
+tray_upper_r = 91.2
 
 # leds are placed symmetrically around the fan duct
 led_angles = [(i + 0.5) * 360 / v1.led_count for i in range(v1.led_count)]
@@ -58,25 +67,46 @@ mainboard_back_y = -(v1.mainboard_arc_r - v1.mainboard_arc_to_back_dist)
 mainboard_hole_y = mainboard_back_y - v1.mainboard_hole_offset
 mainboard_button_y = mainboard_back_y - v1.mainboard_button_offset
 usb_angle = 270 + v1.mainboard_usb_port_angle_deg
-# side of the well that the mister's wires come out of, next to their connector
+# side of the MistCap that the mister's wires come out of
 mister_wire_angle = 225
+# Pocket next to the Tank that holds the mister's connector. Unplugging it lets the
+# Tank lift out. It's off to the side of the mainboard.
+mister_dock_angle = 207
 
-# Four long screws go through the Collar and Tray and into the Cover
+# Four long screws go through the Tray and into the Cover
 stack_screw_r = 85.5
 stack_screw_angles = (48, 132, 213, 327)
 # where the Tray's screw posts meet the Cover's
 stack_joint_z = 6
+# Three short screws attach the Collar to the Tray. These are separate so that the
+# Cover can come off by itself.
+collar_screw_angles = (27, 118, 243)
 
-# Well that the Tank drops into. It narrows to pass through the ledboard.
+# Well that the Tank drops into. The LED board's opening is too small to fit over all
+# of it, so it's in two pieces: the bottom is part of the Tray, and the top is a
+# funnel on the Cover. The funnel's tip is inside of the Tray's piece, so spills
+# always drain into the terrarium.
 # ------------------------------------------------------------------------------
-well_th = 1.8
-well_lower_r = v1.ledboard_inner_r - 1
-well_upper_r = 52.2
-well_cone_z = 6.5
-# the top flares out to catch water that's spilled while filling the tank
-well_top_z = cover_top_z - 7.4
-well_flare = 3.6
+well_outer_r = v1.ledboard_inner_r - 0.7
+well_th = 1.5
+well_inner_r = well_outer_r - well_th
+# just below the top of the ledboard
+well_top_z = 2.5
+# hole in the Tray's floor. The Tank sits on the ledge around it.
 well_hole_r = 36
+
+funnel_tip_r = well_inner_r - 0.3
+funnel_tip_th = 1.2
+funnel_tip_z = -4.5
+# this part has to fit inside of the mainboard's notch and next to the fan
+funnel_r = 52.2
+funnel_th = 1.6
+# where the outside starts to widen at 45 degrees, first over the ledboard and then
+# over the mainboard
+funnel_cone_z = funnel_tip_r - 39.7
+funnel_flare_z = 36
+# inside of the funnel, at the top
+funnel_top_r = crown_r - cover_plate_th
 
 # Tank and mister
 # ------------------------------------------------------------------------------
@@ -87,8 +117,12 @@ tank_floor_th = 2.4
 tank_top_z = cover_top_z - 3.4
 # highest possible water level: overflow slots let anything above this drain out
 water_z = cover_top_z - 20
-# recommended water level, about 75% full. This leaves room for tilting the terrarium.
+# Recommended water level, about 75% full. This leaves room for tilting the terrarium.
 fill_z = 23.3
+# A tab on the outside of the Tank keeps it from turning. It also lines up the notch
+# for the mister's wires with the mister's connector.
+tank_key_angle = mister_dock_angle - 180
+tank_key_w = 8
 # surface that the mister's lower o-ring sits in
 mister_seat_z = cover_top_z - 13.5
 # top surface of the mister disc, which has to stay above the water
@@ -113,7 +147,19 @@ collar_r = 90.5
 # Humidity sensor
 # ------------------------------------------------------------------------------
 sensor_r = 80.5
-sensor_angle = 165
+sensor_angle = 147
 
-# Humid air leaves through notches in the Cover, opposite of the fan
-exhaust_angles = [180 + a for a in (-24, -12, 0, 12, 24)]
+# Exhaust, opposite of the fan. Humid air goes up a duct on the Tray and out of the
+# Cover's vent slots. This keeps it away from the electronics.
+# ------------------------------------------------------------------------------
+exhaust_angle = 180
+# inside of the duct
+exhaust_w = 55
+exhaust_x = -75.2
+exhaust_wall_th = 1.6
+# The duct has a slanted opening that the flap lies on, going down from the
+# inner wall. (x, z) of the ends of the slant.
+exhaust_slant = ((exhaust_x, 41), (-91.2, 12.5))
+# the Cover's vent slots are left out near the exhaust, so the fan doesn't pull humid
+# air back in
+exhaust_keepout_deg = 40

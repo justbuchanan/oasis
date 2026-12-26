@@ -55,22 +55,28 @@ class Fan4010(Part):
 
 
 class Gasket(Part):
-    """Cut from 1mm silicone sheet. The gap is where the exhaust notches are."""
+    """Adhesive foam tape, in a groove on the bottom of the Cover. It's 1/8" thick, and
+    is modeled as slightly compressed. z=0 is the glass."""
 
     def _build(self):
-        gasket = ring(dim.gasket_outer_r, dim.gasket_inner_r, dim.gasket_th)
-        gap = box(60, 2 * 96 * math.sin(math.radians(30)), 5, at=(-100, 0, -1))
-        return gasket.cut(gap)
+        r = dim.gasket_inner_r
+        h = dim.cover_bottom_z + dim.gasket_groove_depth
+        return ring(r + dim.gasket_w, r, h)
 
 
-class Flap(Part):
-    """Check valve: hangs over the air nozzle's opening. 0.5mm silicone sheet,
-    top edge at z=0, hanging down."""
-
-    th = 0.5
-
-    def _build(self):
-        return box(self.th, dim.duct_w, 11, at=(0, 0, -11))
+def flap(path, w, th=0.3):
+    """Sheet that follows a path of (x, z) points, and is `w` wide. The thickness is
+    added on the -x side."""
+    pts = [cq.Vector(x, 0, z) for x, z in path]
+    segments = []
+    for a, b in zip(pts, pts[1:]):
+        d = (b - a).normalized()
+        n = cq.Vector(d.z, 0, -d.x) * th
+        quad = [a - d * th / 2, b + d * th / 2]
+        quad += [quad[1] + n, quad[0] + n]
+        face = cq.Workplane("XZ").polyline([(p.x, p.z) for p in quad]).close()
+        segments.append(face.extrude(w / 2, both=True))
+    return union_all(segments[0], segments[1:])
 
 
 class WickPlug(Part):

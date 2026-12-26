@@ -9,22 +9,40 @@ from hardware.fasteners import m3_screw, oring_12x3, screw_head_h
 from hardware.led_optic import LedOptic
 from hardware.mister_disc import MisterDisc
 from hardware.sensor_board import SensorBoard
+from util import box, cut_all, cylinder
 from v2 import dims as dim
 from v2.boards import ledboard, mainboard
-from v2.collar import Base, Bumpers, Collar, nozzle_x
-from v2.cover import Cover, Crown
+from v2.collar import (
+    Base,
+    Bumpers,
+    Collar,
+    nozzle_rib_h,
+    nozzle_tilt,
+    nozzle_w,
+    nozzle_x,
+)
+from v2.cover import Cover, Crown, ResetPlug, dock_r, dock_z
 from v2.purchased import (
     Fan4010,
-    Flap,
     Gasket,
     GlassVase,
     WickPlug,
     WickStar,
+    flap,
     mister_wick_z,
     polar,
 )
 from v2.tank import MistCap, Tank
-from v2.tray import SensorCap, Tray, sensor_ledge_h, sensor_pocket_h
+from v2.tray import (
+    SensorSpacer,
+    Tray,
+    at_sensor,
+    exhaust_peg_y,
+    exhaust_peg_z,
+    mainboard_clamp_x,
+    mainboard_clamp_y,
+    sensor_z,
+)
 
 
 @dataclass
@@ -42,7 +60,8 @@ PRINTED_PARTS = {
     "cover": Cover,
     "crown": Crown,
     "tray": Tray,
-    "sensor_cap": SensorCap,
+    "sensor_spacer": SensorSpacer,
+    "reset_plug": ResetPlug,
     "tank": Tank,
     "mist_cap": MistCap,
     "collar": Collar,
@@ -65,12 +84,10 @@ def terrarium_items():
     # lid, from the bottom up
     add("collar", Collar().shape, "print", 1)
     add("bumpers", Bumpers().shape, "rubber", 1)
-    flap = (
-        Flap().shape.rotate_y(7).translate((nozzle_x + 1.3, 0, dim.tray_bottom_z - 0.1))
-    )
-    add("flap", flap, "silicone", 1.35)
+    add("flap", _nozzle_flap(), "silicone", 1.35)
     add("gasket", Gasket().shape, "silicone", 0.5)
     add("tray", Tray().shape, "print_grey", 2)
+    add("exhaust_flap", _exhaust_flap(), "silicone", 2.3)
 
     optic = LedOptic()
     optic_shape = optic.shape.rotate_z(90).translate((v1.ledboard_center_r, 0, 0))
@@ -80,17 +97,10 @@ def terrarium_items():
     board = ledboard().rotate_z(dim.ledboard_rotation_angle)
     add("ledboard", up(board, dim.tray_floor_z + optic.h), "aluminum", 3.1)
 
-    def at_sensor(shape):
-        return shape.translate((dim.sensor_r, 0, 0)).rotate_z(dim.sensor_angle)
-
-    sensor = (
-        SensorBoard()
-        .shape.rotate_z(90)
-        .translate((0, 0, dim.tray_floor_z + sensor_ledge_h))
-    )
-    add("sensor", at_sensor(sensor), "purple", 2.45)
-    cap = SensorCap().shape.translate((0, 0, dim.tray_floor_z + sensor_pocket_h))
-    add("sensor_cap", at_sensor(cap), "print", 2.8)
+    sensor = SensorBoard().shape.rotate_z(90).translate((0, 0, sensor_z))
+    add("sensor", at_sensor(sensor), "purple", 1.35)
+    spacer = up(SensorSpacer().shape, sensor_z + SensorBoard().th)
+    add("sensor_spacer", at_sensor(spacer), "print", 1.65)
 
     fan = Fan4010()
     fan_at = (dim.fan_x, 0, dim.fan_z)
@@ -100,14 +110,18 @@ def terrarium_items():
     add("mainboard", up(mainboard(), dim.mainboard_z), "pcb", 3.7)
     screw = m3_screw(8).rotate_x(180)
     screw_z = dim.mainboard_z + v1.mainboard_th + screw_head_h
-    add(
-        "mainboard_screw",
-        screw.translate((0, dim.mainboard_hole_y, screw_z)),
-        "metal",
-        4.1,
-    )
+    for i, y in enumerate(mainboard_clamp_y):
+        at = (mainboard_clamp_x, y, screw_z)
+        add(f"mainboard_screw{i}", screw.translate(at), "metal", 4.1)
 
     add("cover", Cover().shape, "print", 5)
+    # Rough size of a small 2-pin connector and its plug. The wire on one side goes
+    # through the Cover to the mainboard, and the other goes to the mister.
+    plug = box(6, 18, 5, at=(dock_r - 5, 0, dock_z))
+    add("mister_plug", plug.rotate_z(dim.mister_dock_angle), "whiteplastic", 5)
+    plug = up(ResetPlug().shape, dim.cover_top_z)
+    plug = plug.translate((0, dim.mainboard_button_y, 0))
+    add("reset_plug", plug, "print", 5.4)
 
     # water and mist, which lift out of the top
     add("tank", Tank().shape, "print_clear", 6)
@@ -123,14 +137,47 @@ def terrarium_items():
     add("mist_cap", up(mist_cap.shape, mist_cap.z), "print", 7.9)
     add("crown", Crown().shape, "print", 8.5)
 
-    # these hold the whole lid together
+    # these hold the Tray to the Cover
     screw = m3_screw(25)
-    head_z = dim.tray_bottom_z - Collar.tab_th - screw_head_h
+    head_z = dim.tray_bottom_z - screw_head_h
     for i, angle in enumerate(dim.stack_screw_angles):
         at = polar(dim.stack_screw_r, angle, head_z)
         add(f"stack_screw{i}", screw.translate(at), "metal", 0.75)
+    # and these hold the Collar to the Tray
+    screw = m3_screw(10)
+    for i, angle in enumerate(dim.collar_screw_angles):
+        at = polar(dim.stack_screw_r, angle, head_z - Collar.tab_th)
+        add(f"collar_screw{i}", screw.translate(at), "metal", 0.6)
     return items
 
+
+def _nozzle_flap():
+    """Check valve for the fan. The top is folded over and clamped underneath the Tray,
+    and the rest hangs over the nozzle's opening."""
+    x = nozzle_x - nozzle_rib_h
+    top, bottom = dim.tray_bottom_z - 0.2, dim.collar_bottom_z + 1
+    tilt = nozzle_tilt / (dim.tray_bottom_z - dim.collar_bottom_z)
+    fold = (x + nozzle_tilt, top)
+    path = [(dim.duct_x[0] - 0.8, top), fold, (x + tilt, bottom)]
+    return flap(path, nozzle_w - 2)
+
+
+def _exhaust_flap():
+    """Check valve for the exhaust. Hangs from two pegs and lies on the slanted opening
+    of the Tray's exhaust duct."""
+    (x0, z0), (x1, z1) = dim.exhaust_slant
+    # a bit of space, so that it doesn't overlap
+    x0, x1 = x0 - 0.1, x1 - 0.1
+    sheet = flap(
+        [(x0, exhaust_peg_z + 2), (x0, z0), (x1 + 0.6, z1 + 1)], exhaust_flap_w
+    )
+    holes = box(10, 4.4, 3.4, at=(x0, 0, exhaust_peg_z - 1))
+    sheet = cut_all(sheet, [holes.translate((0, y, 0)) for y in exhaust_peg_y])
+    # the bottom corners are cut off to get past the Cover
+    return sheet.intersect(cylinder(dim.cover_bore_r - 1, 100, at=(0, 0, -20)))
+
+
+exhaust_flap_w = dim.exhaust_w + 2
 
 COLORS = {
     "print": cq.Color(0.12, 0.13, 0.14),
