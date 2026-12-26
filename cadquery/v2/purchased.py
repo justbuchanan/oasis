@@ -54,29 +54,30 @@ class Fan4010(Part):
         return union_all(hub, blades).intersect(cylinder(18.5, 8, at=(0, 0, 1.7)))
 
 
+class HeatSink(Part):
+    """14x14x6mm aluminum heatsink with adhesive on the bottom, like the ones made for a
+    Raspberry Pi."""
+
+    size = 14
+    h = 6
+
+    def _build(self):
+        fin = box(1, self.size, self.h)
+        base = box(self.size, self.size, 1.5)
+        pitch = (self.size - 1) / 5
+        return union_all(
+            base, [fin.translate(((i - 2.5) * pitch, 0)) for i in range(6)]
+        )
+
+
 class Gasket(Part):
-    """Adhesive foam tape, in a groove on the bottom of the Cover. It's 1/8" thick, and
+    """Optional adhesive foam tape on the bottom of the Cover. It's 1/8" thick, and
     is modeled as slightly compressed. z=0 is the glass."""
 
     def _build(self):
         r = dim.gasket_inner_r
         h = dim.cover_bottom_z + dim.gasket_groove_depth
         return ring(r + dim.gasket_w, r, h)
-
-
-def flap(path, w, th=0.3):
-    """Sheet that follows a path of (x, z) points, and is `w` wide. The thickness is
-    added on the -x side."""
-    pts = [cq.Vector(x, 0, z) for x, z in path]
-    segments = []
-    for a, b in zip(pts, pts[1:]):
-        d = (b - a).normalized()
-        n = cq.Vector(d.z, 0, -d.x) * th
-        quad = [a - d * th / 2, b + d * th / 2]
-        quad += [quad[1] + n, quad[0] + n]
-        face = cq.Workplane("XZ").polyline([(p.x, p.z) for p in quad]).close()
-        segments.append(face.extrude(w / 2, both=True))
-    return union_all(segments[0], segments[1:])
 
 
 class WickPlug(Part):
@@ -97,18 +98,19 @@ class WickStar(Part):
     arm_w = 7
     # distance from the center to where the arms bend down
     bend_r = 15.2
+    # where the arms touch the floor
+    bottom_r = 23.5
 
     def _build(self):
         # follow the outside of the chimney down to the floor
         top_r = self.bend_r + 1
         floor_z = dim.tray_floor_z + dim.tank_floor_th + 0.3
         drop = mister_wick_z - floor_z
-        bottom_r = 23.5
         arm = (
             cq.Workplane("XZ")
             .moveTo(0, 0)
             .hLineTo(self.bend_r)
-            .lineTo(bottom_r, -drop)
+            .lineTo(self.bottom_r, -drop)
             .hLine(self.th)
             .lineTo(top_r + 1, self.th)
             .hLineTo(0)

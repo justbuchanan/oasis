@@ -1,3 +1,5 @@
+import math
+
 import cadquery as cq
 
 import dimensions as v1
@@ -6,14 +8,13 @@ from hardware.sensor_board import SensorBoard
 from printed.underplate import ledboard_clip
 from util import Part, box, cone, cut_all, cylinder, polar_array, union_all
 from v2 import dims as dim
-from v2.purchased import Fan4010, polar, ring
+from v2.purchased import polar, ring
 
 
 class Tray(Part):
     """Holds all of the electronics: leds, mainboard and fan.
 
-    Everything is wired up and can be tested before the Cover goes on. The LED board
-    goes in at an angle, with one side underneath the fan's duct.
+    Everything is wired up and can be tested before the Cover goes on.
 
     Printed right side up, without supports.
     """
@@ -24,22 +25,25 @@ class Tray(Part):
         tray = self._pan()
         tray = self._add_well(tray)
         tray = self._add_led_mounts(tray)
-        tray = self._add_duct(tray)
+        tray = self._add_fan_slot(tray)
         tray = self._add_exhaust(tray)
         tray = self._add_mainboard_mount(tray)
         tray = self._add_sensor_slot(tray)
-        tray = self._add_cable_ties(tray)
+        tray = self._add_cable_cleats(tray)
         return self._add_screw_posts(tray)
 
     def _pan(self):
         z = dim.tray_bottom_z
         inner_r = dim.tray_r - dim.tray_wall_th
+        rim_z = dim.tray_flange_top_z - 1.2
         return (
             cq.Workplane("XZ")
             .moveTo(dim.well_hole_r, z)
-            .hLineTo(dim.tray_r)
-            .vLineTo(dim.cover_bottom_z - (dim.tray_flange_r - dim.tray_r))
-            .lineTo(dim.tray_flange_r, dim.cover_bottom_z)
+            .hLineTo(dim.tray_r - 1)
+            .line(1, 1)
+            # the rim starts above the glass, so the Tray fits in narrower ones
+            .vLineTo(rim_z - (dim.tray_flange_r - dim.tray_r))
+            .lineTo(dim.tray_flange_r, rim_z)
             .vLineTo(dim.tray_flange_top_z)
             .hLineTo(inner_r)
             .vLineTo(dim.tray_floor_z)
@@ -52,12 +56,11 @@ class Tray(Part):
         """Bottom of the well that the Tank sits in. The LED board fits over it."""
         z = dim.tray_floor_z - 0.5
         well = ring(dim.well_outer_r, dim.well_inner_r, dim.well_top_z - z, (0, 0, z))
-        # grooves that let water out from under the tank
+        # Grooves that let water out from under the tank. They drain about 25mL per
+        # second, so that a spill can't fill the well and reach the LED board.
         x0, x1 = dim.well_hole_r - 1, dim.well_inner_r
-        groove = box(x1 - x0, 5, 1, at=((x0 + x1) / 2, 0, dim.tray_floor_z - 1))
-        return cut_all(
-            tray.union(well), [g.rotate_z(45) for g in polar_array(groove, 4)]
-        )
+        groove = box(x1 - x0, 12, 1, at=((x0 + x1) / 2, 0, dim.tray_floor_z - 1))
+        return cut_all(tray.union(well), polar_array(groove, 8))
 
     def _add_led_mounts(self, tray):
         optic = LedOptic()
@@ -77,44 +80,38 @@ class Tray(Part):
             tray = cut_all(tray, [place(pocket), place(light_hole)])
         return tray
 
-    def _duct(self, grow):
-        """Straight slot through the floor that widens into a square for the fan."""
-        x0, x1 = dim.duct_x
-        slot_x, slot_w = x1 - x0 + 2 * grow, dim.duct_w + 2 * grow
-        cx = (x0 + x1) / 2
-        z0 = dim.tray_bottom_z if grow else dim.tray_bottom_z - 1
-        z1 = 4
-        size = Fan4010.size - 2 * duct_rim + 2 * (duct_rim if grow else 0)
-        corner = 3.5 if grow else 9
-        lower = box(slot_x, slot_w, z1 - z0, at=(cx, 0, z0))
-        loft = (
-            cq.Workplane("XY", origin=(cx, 0, z1))
-            .rounded_rect(slot_x, slot_w, 1.5)
-            .workplane(offset=dim.fan_z - z1 - 2)
-            .center(dim.fan_x - cx, 0)
-            .rounded_rect(size, size, corner)
-            .loft(ruled=True)
+    def _add_fan_slot(self, tray):
+        """The fan slides in from the top, and the Cover keeps it from coming out. The
+        duct behind it goes through the floor and into the Collar."""
+        gap = 0.2
+        z = dim.tray_floor_z
+        x0, x1 = dim.fan_x - gap, dim.fan_x + dim.fan_h + gap
+        side_y = dim.fan_size / 2 + gap
+        th = dim.duct_th
+        top_z = fan_top_z
+        limit = cylinder(dim.tray_upper_r, 100, at=(0, 0, -50))
+        # front of the fan, which only covers its corners
+        lip_x, lip_w = x0 - th, 3
+        body = box(30, 2 * (side_y + th), top_z - z, at=(lip_x + 15, 0, z))
+        fan = box(x1 - x0, 2 * side_y, 100, at=((x0 + x1) / 2, 0, z))
+        front = box(10, 2 * (side_y - lip_w), 100, at=(x0 - 4, 0, z))
+        tray = tray.union(body.intersect(limit)).cut(fan).cut(front)
+        # The duct leans back towards the fan at the top, so that it's closed there
+        roof = dim.duct_outer_r - x1
+        duct = (
+            cq.Workplane("XZ")
+            .moveTo(x1 - 1, dim.tray_bottom_z - 1)
+            .hLineTo(dim.duct_outer_r)
+            .vLineTo(top_z - 2 - roof)
+            .lineTo(x1, top_z - 2)
+            .hLineTo(x1 - 1)
+            .close()
+            .extrude(dim.duct_w / 2, both=True)
         )
-        rim = (
-            cq.Workplane("XY", origin=(dim.fan_x, 0, dim.fan_z - 2))
-            .rounded_rect(size, size, corner)
-            .extrude(2 if grow else 3)
-        )
-        return lower.union(loft).union(rim)
-
-    def _add_duct(self, tray):
-        limit = cylinder(dim.tray_flange_r, 80, at=(0, 0, dim.tray_bottom_z))
-        outside = self._duct(dim.duct_th).intersect(limit)
-        tray = tray.union(outside).cut(self._duct(0))
-        # screws for the fan
-        p = Fan4010.screw_pitch / 2
-        # tapered, so that the LED board can get past
-        boss = cone(1, 3.4, 4, at=(0, 0, dim.fan_z - 7))
-        boss = boss.union(cylinder(3.4, 3, at=(0, 0, dim.fan_z - 3)))
-        hole = cylinder(v1.m3_selftap_hole_r, 6, at=(0, 0, dim.fan_z - 6))
-        spots = [(dim.fan_x + x, y) for x in (p, -p) for y in (p, -p)]
-        tray = union_all(tray, [boss.translate(s).intersect(limit) for s in spots])
-        return cut_all(tray, [hole.translate(s) for s in spots])
+        duct = duct.intersect(cylinder(dim.duct_outer_r, 100, at=(0, 0, -50)))
+        # the fan stands on the floor
+        floor = box(x1 - x0, 60, dim.tray_floor_th + 1, at=((x0 + x1) / 2, 0, z - 3))
+        return tray.cut(duct.cut(floor))
 
     def _add_exhaust(self, tray):
         """Duct that carries humid air through the lid without letting it reach the
@@ -122,7 +119,7 @@ class Tray(Part):
         off."""
         w, th, x0 = dim.exhaust_w, dim.exhaust_wall_th, dim.exhaust_x
         z = dim.tray_floor_z
-        top_z = exhaust_peg_z + 2
+        top_z = dim.exhaust_top_z
         inner_r = dim.tray_r - dim.tray_wall_th
 
         def column(r, x, width, z0, z1):
@@ -143,23 +140,46 @@ class Tray(Part):
             .extrude(w, both=True)
         )
         tray = tray.union(duct.cut(above_slant))
-        tray = tray.cut(column(inner_r, x0, w, z, 100))
+        # the outer wall leans inwards, up to the bottom of the slanted opening
+        lip_x = xb + 1.6
+        slope_x = 1 / abs(slope)
+        inside = (
+            cq.Workplane("XZ")
+            .moveTo(x0, z)
+            .hLineTo(-dim.tray_r)
+            # parallel to the slanted opening, so the wall is the same thickness
+            .vLineTo(zb - (lip_x + dim.tray_r) / slope_x)
+            .lineTo(lip_x, zb)
+            .vLineTo(100)
+            .hLineTo(x0)
+            .close()
+            .extrude(w / 2, both=True)
+        )
+        tray = tray.cut(inside.intersect(cylinder(inner_r, 200, at=(0, 0, -50))))
         # smaller at the bottom, so that it doesn't cut into the wall
         tray = tray.cut(column(inner_r - 0.8, x0, w, dim.tray_bottom_z - 1, z + 1))
-        # the flap hangs from these
-        peg = cylinder(1.1, 4.2).rotate_y(-65).translate((x0 + 0.6, 0, exhaust_peg_z))
-        tray = union_all(tray, [peg.translate((0, y, 0)) for y in exhaust_peg_y])
+        # posts for the flap's hinge pins, which drop in from the top
+        hinge_x, hinge_z = dim.exhaust_hinge
+        post_w = dim.exhaust_post_w
+        post_y = w / 2 + th + post_w / 2 - 0.1
+        post = box(5.4, post_w + 0.2, hinge_z + 2.4 - z, at=(hinge_x, 0, z))
+        pin_r = dim.exhaust_pin_r + 0.25
+        pin_slot = cylinder(pin_r, 20, at=(0, 0, -10)).rotate_x(90)
+        pin_slot = pin_slot.union(box(2 * pin_r, 20, 10))
+        post = post.cut(pin_slot.translate((hinge_x, 0, hinge_z)))
+        tray = union_all(tray, [post.translate((0, y, 0)) for y in (post_y, -post_y)])
         # Condensation that runs down the inside of the Cover drains through these and
         # into the terrarium.
         drain = box(3, 5, 10, at=(dim.tray_flange_r - 0.4, 0, dim.cover_bottom_z - 3))
         return cut_all(
-            tray, [drain.rotate_z(dim.exhaust_angle + a) for a in (-9, 0, 9)]
+            tray, [drain.rotate_z(dim.exhaust_angle + a) for a in (-5, 0, 5)]
         )
 
     def _add_mainboard_mount(self, tray):
         """The mainboard's one screw hole is above the LED board, where there's no room
         for a post. Two screws next to the board hold down its edge instead, and a peg
-        on the Cover goes into the hole."""
+        on the Cover goes into the hole. Push the board out against the two lips next to
+        the usb port before tightening the screws."""
         z = dim.tray_floor_z
         top = dim.mainboard_z
         edge_x = -dim.mainboard_w / 2
@@ -175,9 +195,17 @@ class Tray(Part):
         # Posts under the rest of the board. These stay away from the antenna, which is
         # at the right edge.
         posts = [
-            cylinder(3, top - z, at=(x, y, z))
-            for x, y in ((-30, -81.5), (22, -72), (30, -81.5))
+            cylinder(3, top - z, at=(x, y, z)) for x, y in ((22, -72), (30, -81.5))
         ]
+        board_r = v1.mainboard_arc_r
+        w = dim.mainboard_stop_w
+        r0, r1 = board_r - 4.5, board_r + 1.45
+        stop = box(r1 - r0, w, top + 2.2 - z, at=((r0 + r1) / 2, 0, z))
+        stop = stop.cut(cylinder(board_r + 0.2, 10, at=(0, 0, top)))
+        # stays inside of the glass
+        below_rim = ring(r1 + 5, dim.tray_r - 0.5, dim.cover_bottom_z - z, (0, 0, z))
+        stop = stop.cut(below_rim)
+        posts += [stop.rotate_z(a) for a in dim.mainboard_stop_angles]
         return cut_all(union_all(tray, [block, *posts]), holes)
 
     def _add_sensor_slot(self, tray):
@@ -187,11 +215,16 @@ class Tray(Part):
         slot = box(*sensor_plug, 10, at=(0, sensor_pins_y, dim.tray_bottom_z - 1))
         return tray.cut(at_sensor(slot))
 
-    def _add_cable_ties(self, tray):
-        """Loops for zip ties, to hold extra cable away from the fan."""
+    def _add_cable_cleats(self, tray):
+        """Two pairs of posts to wrap extra cable around, next to the fan and under the
+        mainboard. The tops are wider so that the cable stays on."""
         z = dim.tray_floor_z
-        loop = box(5, 10, 6, at=(80, 0, z)).cut(box(10, 5, 3, at=(80, 0, z + 1)))
-        return union_all(tray, [loop.rotate_z(a) for a in (78, 305)])
+        r, top_r, h = 2.5, 5, 18
+        post = cylinder(r, h, at=(0, 0, z))
+        top = cone(r, top_r, top_r - r, at=(0, 0, z + h - (top_r - r)))
+        post = post.union(top).union(cylinder(top_r, 1.2, at=(0, 0, z + h)))
+        posts = [post.translate(polar(80, a)) for a in cleat_angles]
+        return union_all(tray, posts)
 
     def _add_screw_posts(self, tray):
         z = dim.tray_floor_z
@@ -210,17 +243,48 @@ class Tray(Part):
         return tray
 
 
-# width of the frame around the opening that the fan sits on
-duct_rim = 1.6
+fan_top_z = dim.tray_floor_z + dim.fan_size + 0.2
 
-# pegs that hold up the exhaust's flap
-exhaust_peg_z = 43.4
-exhaust_peg_y = (-18, 18)
+# posts for extra cable, in pairs
+cleat_angles = (68, 84, 300, 315)
 
 # Screws that hold down the left edge of the mainboard. Their heads overlap it by
 # about 1mm.
 mainboard_clamp_x = -dim.mainboard_w / 2 - 1.8
 mainboard_clamp_y = (-70, -54.5)
+
+
+class ExhaustFlap(Part):
+    """Check valve for the exhaust. Its own weight holds it closed, so that humid air
+    can't leave and the lid's warm air can't pull it up through the fan.
+
+    Printed flat, two layers thick. The hinge is on the x axis.
+    """
+
+    th = 0.4
+    w = dim.exhaust_w + 2
+
+    def _build(self):
+        (x0, z0), (x1, z1) = dim.exhaust_slant
+        hinge_x, hinge_z = dim.exhaust_hinge
+        length = math.hypot(x1 - hinge_x, z1 - hinge_z) - 0.8
+        plate = box(self.w, length, self.th, at=(0, length / 2, 0))
+        # the corners are cut off so that they don't touch the Cover
+        plate = plate.edges("|Z and >Y").chamfer(5)
+        r = dim.exhaust_pin_r
+        pin_l = dim.exhaust_w + 2 * (dim.exhaust_wall_th + dim.exhaust_post_w) - 0.6
+        pin = cylinder(r, pin_l, at=(0, 0, -pin_l / 2)).rotate_y(90)
+        return plate.union(pin.translate((0, 0, r)))
+
+    def closed(self):
+        """In its place in the lid, resting on the slanted opening"""
+        (x0, z0), (x1, z1) = dim.exhaust_slant
+        angle = math.degrees(math.atan2(x0 - x1, z0 - z1))
+        flap = self.shape.translate((0, 0, -dim.exhaust_pin_r))
+        # +y becomes down, and the bottom faces the opening
+        flap = flap.rotate_x(-90).rotate_z(90).rotate_y(angle)
+        return flap.translate((dim.exhaust_hinge[0], 0, dim.exhaust_hinge[1]))
+
 
 # size of a 4-pin 2.54mm (dupont) plug, with a bit of room to spare
 sensor_plug = (10.6, 3)

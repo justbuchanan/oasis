@@ -8,8 +8,8 @@ import dimensions as v1
 
 # Glass cylinder vase, 8" x 12" nominal
 # ------------------------------------------------------------------------------
-# NOTE: these are hand-blown. Measure the real one, then update these values.
-# Only the Collar and Base depend on them.
+# NOTE: these are hand-blown, so the real one won't match. The lid works with a range
+# of sizes, which are listed in the README.
 glass_outer_r = 100
 glass_wall_th = 4.75
 glass_inner_r = glass_outer_r - glass_wall_th
@@ -31,8 +31,8 @@ assert cover_r < 104, "Too big to print on a prusa i3"
 # The Crown sits in a tapered opening in the top
 crown_r = 60
 
-# Adhesive foam tape between the glass and the Cover, 1/4" x 1/8". It sits in a
-# groove so that it's centered on the glass and stays on the Cover.
+# Optional adhesive foam tape between the glass and the Cover, 1/4" x 1/8". It sits
+# inside of a lip, which also keeps the lid centered if there's no tape.
 gasket_inner_r = 95.7
 gasket_w = v1.INCH / 4
 gasket_groove_depth = 1.9
@@ -48,7 +48,8 @@ tray_wall_th = 2.2
 tray_flange_r = cover_bore_r - 0.4
 tray_flange_top_z = cover_bottom_z + 3
 # Above the rim, everything on the Tray has to fit inside of this to get past the
-# Cover's ledge. The fan and exhaust are exceptions, and have gaps in the ledge.
+# Cover's ledge. The fan, exhaust, and usb port are exceptions, and have gaps in the
+# ledge.
 tray_upper_r = 91.2
 
 # leds are placed symmetrically around the fan duct
@@ -56,6 +57,9 @@ led_angles = [(i + 0.5) * 360 / v1.led_count for i in range(v1.led_count)]
 # The LED board fits in five ways. This one puts its connector closest to the
 # mainboard's.
 ledboard_rotation_angle = led_angles[3]
+# stick-on heatsinks on the back of the LED board, one on either side of each led
+heatsink_r = 59
+heatsink_angles = [a + s * 8.2 for a in led_angles for s in (-1, 1)]
 
 # Mainboard. Its curved edge is centered on the lid, and it has a notch that fits
 # around the well.
@@ -65,8 +69,12 @@ mainboard_z = 29
 mainboard_w = 96
 mainboard_back_y = -(v1.mainboard_arc_r - v1.mainboard_arc_to_back_dist)
 mainboard_hole_y = mainboard_back_y - v1.mainboard_hole_offset
-mainboard_button_y = mainboard_back_y - v1.mainboard_button_offset
 usb_angle = 270 + v1.mainboard_usb_port_angle_deg
+status_led_angle = 289.2
+# Two posts, on either side of the usb port, with lips that the board's curved edge is
+# pushed up against. These line up the port with its opening in the Cover.
+mainboard_stop_angles = (usb_angle - 7.5, usb_angle + 7.5)
+mainboard_stop_w = 6
 # side of the MistCap that the mister's wires come out of
 mister_wire_angle = 225
 # Pocket next to the Tank that holds the mister's connector. Unplugging it lets the
@@ -116,9 +124,15 @@ tank_wall_th = 2.5
 tank_floor_th = 2.4
 tank_top_z = cover_top_z - 3.4
 # highest possible water level: overflow slots let anything above this drain out
-water_z = cover_top_z - 20
-# Recommended water level, about 75% full. This leaves room for tilting the terrarium.
+water_z = cover_top_z - 19
+# Recommended water level, about 80% full. This leaves room for tilting the terrarium.
 fill_z = 23.3
+# The Tank's top slopes in to a neck, so that water can't reach the edge when the
+# terrarium is tilted. This is the inside of the neck.
+tank_neck_r = 24
+tank_neck_th = 2
+# Highest point of the slope. The Crown's grip is right above it.
+tank_roof_z = cover_top_z - 7.7
 # A tab on the outside of the Tank keeps it from turning. It also lines up the notch
 # for the mister's wires with the mister's connector.
 tank_key_angle = mister_dock_angle - 180
@@ -129,20 +143,25 @@ mister_seat_z = cover_top_z - 13.5
 mister_disc_z = mister_seat_z + 1.5
 assert mister_disc_z - water_z >= 7, "The mister must stay above the water"
 
-# Fan and its duct
+# Fan
 # ------------------------------------------------------------------------------
-fan_x = 72.6
-fan_z = 22
-# slot in the Tray's floor that air blows through
-duct_x = (73, 87)
-duct_w = 40
+# It stands on its edge next to the LED board, and slides into a slot in the Tray. It
+# blows away from the middle, into a duct that goes down to the Collar's air jets. This
+# is the side that faces the middle.
+fan_x = 72.4
+fan_h = 10
+fan_size = 40
+# the duct is in between the fan and this
+duct_outer_r = 88.8
+duct_w = 36
 duct_th = 1.6
 
 # Collar
 # ------------------------------------------------------------------------------
 # The lid rests on this when it's set down, so it's the lowest point.
 collar_bottom_z = -24
-collar_r = 90.5
+# fits inside of the smallest glass
+collar_r = 92
 
 # Humidity sensor
 # ------------------------------------------------------------------------------
@@ -154,12 +173,20 @@ sensor_angle = 147
 # ------------------------------------------------------------------------------
 exhaust_angle = 180
 # inside of the duct
-exhaust_w = 55
+exhaust_w = 26
 exhaust_x = -75.2
 exhaust_wall_th = 1.6
+# The flap's hinge pins are in slots on top of two posts, on the outside of the duct
+exhaust_post_w = 3
+exhaust_hinge = (-76.76, 37.8)
+exhaust_pin_r = 1.2
+exhaust_top_z = 45.4
 # The duct has a slanted opening that the flap lies on, going down from the
-# inner wall. (x, z) of the ends of the slant.
-exhaust_slant = ((exhaust_x, 41), (-91.2, 12.5))
+# inner wall. (x, z) of the ends of the slant. The bottom is far enough from the Cover
+# that the flap has room to swing open.
+exhaust_slant = ((exhaust_x, 38), (-86.5, 12.5))
+# the Cover has ribs that stop the flap here, so that it doesn't block the vent slots
+exhaust_flap_stop_x = -94.4
 # the Cover's vent slots are left out near the exhaust, so the fan doesn't pull humid
 # air back in
-exhaust_keepout_deg = 40
+exhaust_keepout_deg = 25

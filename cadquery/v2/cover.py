@@ -1,9 +1,11 @@
+import math
+
 import cadquery as cq
 
 import dimensions as v1
 from util import Part, box, cone, cut_all, cylinder, union_all
 from v2 import dims as dim
-from v2.purchased import Fan4010, polar
+from v2.purchased import polar
 
 
 class Cover(Part):
@@ -39,8 +41,7 @@ class Cover(Part):
         cover = self._add_exhaust_hood(cover)
         cover = cut_all(cover, self._vent_slots())
         cover = self._add_screw_posts(cover)
-        cover = self._add_funnel(cover)
-        return self._add_reset_tube(cover)
+        return self._add_funnel(cover)
 
     def _shell(self):
         top, bottom = dim.cover_top_z, dim.cover_bottom_z
@@ -51,10 +52,8 @@ class Cover(Part):
         ledge_z = dim.tray_flange_top_z
         shell = (
             cq.Workplane("XZ")
-            # base ring, with a groove for the tape that sits on the glass
-            .moveTo(dim.cover_bore_r, bottom)
-            .hLineTo(dim.gasket_inner_r - 0.1)
-            .vLineTo(groove_top)
+            # base ring, with a lip around the tape that sits on the glass
+            .moveTo(dim.cover_bore_r, groove_top)
             .hLineTo(dim.gasket_inner_r + dim.gasket_w + 0.1)
             .vLineTo(bottom)
             .hLineTo(dim.cover_r)
@@ -79,9 +78,13 @@ class Cover(Part):
         )
         # Gaps in the ledge for the fan, and for condensation to drain at the exhaust
         gaps = [
-            box(30, dim.duct_w + 5, 12, at=(90, 0, ledge_z - 1)),
             box(30, dim.exhaust_w + 4, 12, at=(-90, 0, ledge_z - 1)),
         ]
+        # The usb port and the mainboard's lips go past the ledge here. The block around
+        # the port seals against the rim instead.
+        w = 2 * v1.mainboard_arc_r * math.sin(math.radians(7.5)) + 8.5
+        gap = box(10, w, 12, at=(90, 0, ledge_z - 1))
+        gaps.append(gap.rotate_z(dim.usb_angle))
         bore = cylinder(dim.cover_bore_r, 40, at=(0, 0, 0))
         return cut_all(shell, [gap.intersect(bore) for gap in gaps])
 
@@ -89,11 +92,13 @@ class Cover(Part):
         z0, z1 = self.slot_z
         slot = box(10, self.slot_w, z1 - z0, at=(self.wall_r - 1, 0, z0))
         step = 360 / self.slot_count
+        # one of the slots is in front of the mainboard's status light
+        slot0_deg = dim.status_led_angle % step
         # most of the slots that are open to the exhaust
-        exhaust_deg = 16
+        exhaust_deg = 8
         slots = []
         for i in range(self.slot_count):
-            a = (i + 0.5) * step
+            a = slot0_deg + i * step
             near_usb = abs(a - dim.usb_angle) <= self.alcove_angle + 1
             from_exhaust = abs(a - dim.exhaust_angle)
             blank = exhaust_deg < from_exhaust < dim.exhaust_keepout_deg
@@ -117,13 +122,17 @@ class Cover(Part):
         block = block.intersect(cylinder(self.wall_r, 100, at=(0, 0, -20)))
         cover = cover.union(place(block))
 
-        pocket = box(w, 40, top_z - 12, at=(0, face_y - 20, 12)).edges("|Y").fillet(4)
+        floor_z = 8
+        pocket = box(w, 40, top_z - floor_z, at=(0, face_y - 20, floor_z))
+        pocket = pocket.edges("|Y").fillet(4)
         cover = cover.cut(place(pocket))
 
         pcb_top = dim.mainboard_z + v1.mainboard_th
-        # big enough for the plastic part of the plug
-        usb = box(14, 20, 8).edges("|Y").fillet(2.5)
-        return cover.cut(place(usb.translate((0, face_y, pcb_top - 2.4))))
+        # Big enough for the plastic part of the plug, since it has to go in past the
+        # wall. It extends down for a right-angle plug.
+        usb_z = pcb_top + 1.6
+        usb = box(14, 20, usb_z + 4 - floor_z, at=(0, face_y, floor_z))
+        return cover.cut(place(usb.edges("|Y").fillet(2.5)))
 
     def _add_exhaust_hood(self, cover):
         """Walls that fit around the Tray's exhaust duct. The air gets out through the vent
@@ -131,7 +140,7 @@ class Cover(Part):
         gap, th = 0.4, 1.6
         top = dim.cover_top_z - dim.cover_plate_th + 0.5
         x = dim.exhaust_x + dim.exhaust_wall_th + gap
-        w = dim.exhaust_w + 2 * (dim.exhaust_wall_th + gap)
+        w = dim.exhaust_w + 2 * (dim.exhaust_wall_th + dim.exhaust_post_w + gap)
         outside = cylinder(self.wall_r - 1, 100, at=(0, 0, -20))
 
         def u_shape(z):
@@ -143,7 +152,24 @@ class Cover(Part):
         # the sides go down to the Tray's rim, outside of the duct
         sides = u_shape(dim.tray_flange_top_z + 0.1)
         sides = sides.cut(cylinder(self.ledge_r, 100, at=(0, 0, -20)))
-        return cover.union(hood).union(sides)
+        # These stop the flap from opening all the way and covering the slots. They're
+        # in between slots.
+        step = 360 / self.slot_count
+        middle = dim.status_led_angle % step + step / 2
+        ribs = []
+        for i in (-2, 1):
+            a = middle + i * step
+            r = -dim.exhaust_flap_stop_x / math.cos(math.radians(a))
+            rib = box(self.wall_r - 1 - r, 1.6, top - 13, at=(0, 0, 13))
+            rib = rib.translate(((self.wall_r - 1 + r) / 2, 0))
+            ribs.append(rib.rotate_z(dim.exhaust_angle + a))
+        # keeps the flap's hinge pins in their slots
+        y = dim.exhaust_w / 2 + dim.exhaust_wall_th + dim.exhaust_post_w / 2
+        x, z = dim.exhaust_hinge
+        z += dim.exhaust_pin_r + 1.2
+        stop = box(4, 2, top - z, at=(x, 0, z))
+        stops = [stop.translate((0, s * y, 0)) for s in (1, -1)]
+        return union_all(cover, [hood, sides, *ribs, *stops])
 
     def _add_screw_posts(self, cover):
         r = 4.5
@@ -179,9 +205,14 @@ class Cover(Part):
             at=((x0 + x1 + th) / 2, 0, z - th),
         )
         shelf_hollow = box(x1 - x0 + 4, w, plate_z - z, at=((x0 + x1) / 2 - 2, 0, z))
-        # near the top, so that it's never under water
-        wire = cylinder(2.1, 6).rotate_x(-90)
-        wire = wire.translate((x1 - 5, w / 2 - 1, plate_z - 3.2))
+        # Bars that keep the connector out of any water that lands on the shelf. There's
+        # a gap underneath so that it drains.
+        bars = [
+            box(1.8, w + 1, 1.2, at=(x, 0, z + dock_bar_h - 1.2))
+            for x in (x1 - 8, x1 - 3)
+        ]
+        # Near the top, so that it's never under water. A 2-pin JST PH plug fits through.
+        wire = box(6.8, 6, 5.6, at=(x1 - 4, w / 2 + 1, plate_z - 5.8))
 
         # peg that goes into the hole in the mainboard, and holds the board down
         y = dim.mainboard_hole_y
@@ -190,14 +221,14 @@ class Cover(Part):
         peg = peg.union(cylinder(1.45, 2, at=(0, y, pcb_top - 1.4)))
         peg = peg.union(cone(0.8, 1.45, 1.2, at=(0, y, pcb_top - 2.6)))
 
-        # the wall is thinner next to the fan, so that they don't rub together
-        fan_x = dim.fan_x - Fan4010.size / 2
-        fan_gap = box(10, 40, 40, at=(fan_x - 0.8 + 5, 0, -4))
-        outer = outer.cut(fan_gap)
-
-        cover = union_all(cover, [outer, place_dock(shelf), peg])
+        # keeps the fan in its slot
+        fan_top = dim.tray_floor_z + dim.fan_size + 0.5
+        fan_stop = box(
+            3, 12, plate_z - fan_top, at=(dim.fan_x + dim.fan_h / 2, 0, fan_top)
+        )
+        cover = union_all(cover, [outer, place_dock(shelf), peg, fan_stop])
         cover = cut_all(cover, [inner, place_dock(shelf_hollow), place_dock(wire)])
-        return union_all(cover, self._key_ribs())
+        return union_all(cover, [*self._key_ribs(), *[place_dock(b) for b in bars]])
 
     def _funnel_profile(self, inset, top_z):
         """Solid shape of the outside of the funnel, or the inside if `inset` is the
@@ -244,46 +275,20 @@ class Cover(Part):
         ribs = [rib.translate((0, y, 0)) for y in (-gap, gap + 1.6)]
         return [r.rotate_z(dim.tank_key_angle) for r in ribs]
 
-    def _add_reset_tube(self, cover):
-        """Guides a paperclip to the mainboard's reset button. A ResetPlug keeps water
-        out of it."""
-        y = dim.mainboard_button_y
-        z = dim.mainboard_z + v1.mainboard_th + 2.4
-        top = dim.cover_top_z
-        tube = cylinder(3.5, top - z - 1, at=(0, y, z))
-        head = cylinder(ResetPlug.r + 0.2, 2, at=(0, y, top - ResetPlug.th - 0.1))
-        # for a fingernail
-        notch = box(3, 2.5, 2, at=(0, y - ResetPlug.r, top - ResetPlug.th - 0.1))
-        hole = cylinder(reset_hole_r, top - z, at=(0, y, z))
-        return cut_all(cover.union(tube), [head, notch, hole])
-
 
 # shelf for the mister's connector, inside dimensions
 dock_r = 66
 dock_w = 24
 dock_z = 38
-
-reset_hole_r = 1.75 / 2
-
-
-class ResetPlug(Part):
-    """Keeps water out of the hole for the reset button. z=0 is the top.
-
-    Printed upside down."""
-
-    r = 4
-    th = 1
-
-    def _build(self):
-        pin = cylinder(reset_hole_r - 0.05, 9, at=(0, 0, -9 - self.th + 0.1))
-        return cylinder(self.r, self.th, at=(0, 0, -self.th)).union(pin)
+dock_bar_h = 2.2
 
 
 class Crown(Part):
     """Flush lid over the water tank and mister. Lifts out by the grip."""
 
-    grip_r = 13.5
-    grip_y = 31.5
+    # in between the Tank's neck and its tab
+    grip_r = 12.6
+    grip_y = 40.8
     grip_depth = 5.5
 
     def _build(self):

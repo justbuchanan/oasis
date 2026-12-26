@@ -7,17 +7,21 @@ from v2.purchased import WickStar, mister_wick_z, ring
 
 
 class Tank(Part):
-    """Open water tank that lifts out of the top of the lid.
+    """Water tank that lifts out of the top of the lid.
 
     The mister sits on top of a chimney in the middle, above the water, and sprays
     down through it. Felt wicks bring water up to it, so there's never any water
     pressure on the disc.
 
+    The top slopes in to a narrow neck, like an ink bottle. When the terrarium is
+    tilted, the water moves up under the slope instead of over the edge. The neck is
+    also what you lift it by.
+
     To help it print watertight, the walls have the same thickness everywhere below
     the waterline, the corners of the floor are sloped, and there are no holes or
     grooves below the waterline.
 
-    Printed right side up, without supports. The bars of the handles are 34mm bridges.
+    Printed right side up, without supports.
     """
 
     chimney_bottom_r = 20
@@ -37,11 +41,10 @@ class Tank(Part):
         self.cone_z = self.lower_r - (dim.funnel_tip_r - dim.funnel_cone_z - inset)
 
     def _build(self):
-        tank = self._bowl().union(self._chimney())
+        tank = union_all(self._bowl(), [self._chimney(), self._fill_post()])
         tank = tank.cut(self._chimney_bore())
         tank = tank.cut(oring_12x3(tol=0.1).translate((0, 0, dim.mister_seat_z + 0.2)))
-        tank = union_all(tank, [*self._bayonet_lugs(), self._fill_post(), self._key()])
-        tank = union_all(tank, self._handles())
+        tank = union_all(tank, [*self._bayonet_lugs(), self._key()])
         return cut_all(tank, [*self._overflow(), self._wire_notch()])
 
     def _bowl(self):
@@ -49,14 +52,23 @@ class Tank(Part):
         rise = self.upper_r - self.lower_r
         floor_z = self.bottom_z + dim.tank_floor_th
         corner = 3
+        # the slope is the same thickness as the walls
+        neck_r = dim.tank_neck_r
+        neck_outer_r = neck_r + dim.tank_neck_th
+        roof = dim.tank_roof_z + neck_outer_r
+        inner_roof = roof - th * 2**0.5
         return (
             cq.Workplane("XZ")
             .moveTo(0, self.bottom_z)
             .hLineTo(self.lower_r)
             .vLineTo(self.cone_z)
             .line(rise, rise)
+            .vLineTo(roof - self.upper_r)
+            .lineTo(neck_outer_r, dim.tank_roof_z)
             .vLineTo(self.top_z)
-            .hLineTo(self.upper_r - th)
+            .hLineTo(neck_r)
+            .vLineTo(inner_roof - neck_r)
+            .lineTo(self.upper_r - th, inner_roof - self.upper_r + th)
             .vLineTo(self.cone_z + rise + th * 0.4)
             .line(-rise, -rise)
             .vLineTo(floor_z + corner)
@@ -120,6 +132,10 @@ class Tank(Part):
         slot = box(10, 7, 3.5, at=(self.head_r - 3, 0, dim.water_z))
         return [slot.rotate_z(a) for a in self.overflow_angles]
 
+    def roof_z(self, r):
+        """Top of the slope at a distance from the middle"""
+        return dim.tank_roof_z + dim.tank_neck_r + dim.tank_neck_th - r
+
     def _key(self):
         """Tab that fits between two ribs on the Cover's funnel"""
         # the bottom edge is parallel to the funnel
@@ -128,49 +144,28 @@ class Tank(Part):
         w = dim.tank_key_w
         key = (
             cq.Workplane("XZ")
-            .moveTo(r0, r0 - flare)
+            .moveTo(r0, self.roof_z(r0) - 1)
+            .vLineTo(r0 - flare)
             .lineTo(r1, r1 - flare)
             .vLineTo(self.top_z)
-            .hLineTo(r0)
+            .hLineTo(r0 - 8)
+            .vLineTo(self.roof_z(r0 - 8) - 1)
             .close()
             .extrude(w / 2, both=True)
         )
         return key.rotate_z(dim.tank_key_angle)
 
     def _wire_notch(self):
-        """Lets the mister's wires get over the rim, underneath the Crown"""
-        notch = box(12, 6, 4, at=(self.upper_r, 0, self.top_z - 3))
+        """Lets the mister's wires get out of the neck, underneath the Crown"""
+        notch = box(12, 4, 4, at=(dim.tank_neck_r, 0, self.top_z - 2.2))
         return notch.rotate_z(dim.mister_dock_angle)
-
-    def _handles(self):
-        """Two bars near the top to lift it out by. They're above the water, and the
-        Crown's grip clears them at any angle."""
-        inner_r = self.upper_r - dim.tank_wall_th
-        r0, r1 = 37.5, 42
-        z0, z1 = 38.2, 42.2
-        # half of the length of the flat part in the middle
-        flat = 17
-        end = 30
-        bar = (
-            cq.Workplane("YZ")
-            .moveTo(flat, z0)
-            .lineTo(end, z0 - (end - flat))
-            .vLineTo(z1)
-            .hLineTo(-end)
-            .vLineTo(z0 - (end - flat))
-            .lineTo(-flat, z0)
-            .close()
-            .extrude(r1 - r0)
-            .translate((r0, 0, 0))
-            .intersect(cylinder(inner_r + 0.5, 60, at=(0, 0, 0)))
-        )
-        return [bar.rotate_z(dim.mister_dock_angle + a) for a in (90, 270)]
 
     def _fill_post(self):
         """The tank is full enough when the tip is covered. This isn't a mark on the
-        wall because that would make it harder to print watertight."""
+        wall because that would make it harder to print watertight. It's close to the
+        chimney so that it can be seen through the neck."""
         z = self.bottom_z + 1
-        return cone(4, 1.5, dim.fill_z - z, at=(0, 31, z))
+        return cone(4, 1.5, dim.fill_z - z, at=(0, 20.5, z))
 
 
 class MistCap(Part):
