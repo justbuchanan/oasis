@@ -80,7 +80,7 @@ class Cover(Part):
         gaps = [
             box(30, dim.exhaust_w + 4, 12, at=(-90, 0, ledge_z - 1)),
         ]
-        # The usb port and the mainboard's lips go past the ledge here. The block around
+        # The usb port goes past the ledge here. The block around
         # the port seals against the rim instead.
         w = 2 * v1.mainboard_arc_r * math.sin(math.radians(7.5)) + 8.5
         gap = box(10, w, 12, at=(90, 0, ledge_z - 1))
@@ -225,7 +225,8 @@ class Cover(Part):
         return union_all(cover, [*self._key_ribs(), *[place_dock(b) for b in bars]])
 
     def _board_pegs(self):
-        """Peg that goes into the hole in the mainboard, and holds the board down."""
+        """Peg that goes into the mainboard's front hole. It holds the board down and keeps
+        it from turning around its screw."""
         y = dim.mainboard_hole_y
         plate_z = dim.cover_top_z - dim.cover_plate_th
         pcb_top = dim.mainboard_z + v1.mainboard_th

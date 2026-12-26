@@ -111,7 +111,15 @@ class Tray(Part):
         duct = duct.intersect(cylinder(dim.duct_outer_r, 100, at=(0, 0, -50)))
         # the fan stands on the floor
         floor = box(x1 - x0, 60, dim.tray_floor_th + 1, at=((x0 + x1) / 2, 0, z - 3))
-        return tray.cut(duct.cut(floor))
+        tray = tray.cut(duct.cut(floor))
+        # bars that keep wires out of the blades
+        w = 1.6
+        x = lip_x + th / 2
+        bars = [box(th, w, top_z - z, at=(x, y, z)) for y in (-8.5, 0, 8.5)]
+        bars += [
+            box(th, 2 * side_y, w, at=(x, 0, z1 - w)) for z1 in ((z + top_z) / 2, top_z)
+        ]
+        return union_all(tray, bars)
 
     def _add_exhaust(self, tray):
         """Duct that carries humid air through the lid without letting it reach the
@@ -176,37 +184,15 @@ class Tray(Part):
         )
 
     def _add_mainboard_mount(self, tray):
-        """The mainboard's one screw hole is above the LED board, where there's no room
-        for a post. Two screws next to the board hold down its edge instead, and a peg
-        on the Cover goes into the hole. Push the board out against the two lips next to
-        the usb port before tightening the screws."""
+        """The mainboard has a screw next to the usb port. Its other hole is above the LED
+        board, where there's no room for a post, so a peg on the Cover goes into it."""
         z = dim.tray_floor_z
-        top = dim.mainboard_z
-        edge_x = -dim.mainboard_w / 2
-        y0, y1 = mainboard_clamp_y
-        # block that holds the left edge
-        d = y1 - y0 + 5
-        block = box(7.6, d, top + 1.3 - z, at=(edge_x - 1.6, (y0 + y1) / 2, z))
-        # leaves room for the LED board
-        block = block.cut(cylinder(v1.ledboard_outer_r + 1, 100, at=(0, 0, -50)))
-        block = block.cut(box(20, 60, 10, at=(edge_x + 9.8, -60, top)))
-        hole = cylinder(v1.m3_selftap_hole_r, 11, at=(0, 0, top - 9))
-        holes = [hole.translate((mainboard_clamp_x, y, 0)) for y in (y0, y1)]
-        # Posts under the rest of the board. These stay away from the antenna, which is
-        # at the right edge.
-        posts = [
-            cylinder(3, top - z, at=(x, y, z)) for x, y in ((22, -72), (30, -81.5))
-        ]
-        board_r = v1.mainboard_arc_r
-        w = dim.mainboard_stop_w
-        r0, r1 = board_r - 4.5, board_r + 1.45
-        stop = box(r1 - r0, w, top + 2.2 - z, at=((r0 + r1) / 2, 0, z))
-        stop = stop.cut(cylinder(board_r + 0.2, 10, at=(0, 0, top)))
-        # stays inside of the glass
-        below_rim = ring(r1 + 5, dim.tray_r - 0.5, dim.cover_bottom_z - z, (0, 0, z))
-        stop = stop.cut(below_rim)
-        posts += [stop.rotate_z(a) for a in dim.mainboard_stop_angles]
-        return cut_all(union_all(tray, [block, *posts]), holes)
+        h = dim.mainboard_z - z
+        x, y = dim.mainboard_screw
+        posts = [cylinder(3.4, h, at=(x, y, z))]
+        posts += [cylinder(3, h, at=(*at, z)) for at in mainboard_supports]
+        hole = cylinder(v1.m3_selftap_hole_r, 10, at=(x, y, dim.mainboard_z - 10))
+        return union_all(tray, posts).cut(hole)
 
     def _add_sensor_slot(self, tray):
         """The humidity sensor is in the Collar. Its cable's plug goes through this and
@@ -246,12 +232,11 @@ class Tray(Part):
 fan_top_z = dim.tray_floor_z + dim.fan_size + 0.2
 
 # posts for extra cable, in pairs
-cleat_angles = (68, 84, 300, 315)
+cleat_angles = (64, 80, 300, 315)
 
-# Screws that hold down the left edge of the mainboard. Their heads overlap it by
-# about 1mm.
-mainboard_clamp_x = -dim.mainboard_w / 2 - 1.8
-mainboard_clamp_y = (-70, -54.5)
+# Posts under the mainboard. These stay away from the antenna, which is at the right
+# edge.
+mainboard_supports = ((-43, -66), (-30, -80), (22, -72), (30, -81.5))
 
 
 class ExhaustFlap(Part):

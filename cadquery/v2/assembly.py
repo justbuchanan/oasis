@@ -38,8 +38,6 @@ from v2.tray import (
     SensorSpacer,
     Tray,
     at_sensor,
-    mainboard_clamp_x,
-    mainboard_clamp_y,
     sensor_z,
 )
 
@@ -140,9 +138,8 @@ def terrarium_items(one_board=False):
         add("mainboard", up(mainboard(), dim.mainboard_z), "pcb", 3.7)
         screw = m3_screw(10).rotate_x(180)
         screw_z = dim.mainboard_z + v1.mainboard_th + screw_head_h
-        for i, y in enumerate(mainboard_clamp_y):
-            at = (mainboard_clamp_x, y, screw_z)
-            add(f"mainboard_screw{i}", screw.translate(at), "metal", 4.1)
+        screw = screw.translate((*dim.mainboard_screw, screw_z))
+        add("mainboard_screw", screw, "metal", 4.1)
 
     cover = OneBoardCover() if one_board else Cover()
     add("cover", cover.shape, "print", 5)

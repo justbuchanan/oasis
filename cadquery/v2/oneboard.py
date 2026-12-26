@@ -24,8 +24,30 @@ screw_at = polar(82, 243.5)
 # supports under the back of the board, away from the pins of the connectors
 support_at = ((84, 273), (84, 301), (84, 316))
 
+# Holder for the RGB status led, behind one of the Cover's slots at the front. It fits a
+# round pcb up to 10.2mm across and 3.5mm thick, including the led.
+status_led_angle = 90.45
+status_led_z = 18
+status_led_r = 87.1
+status_led_w = 10.6
+status_led_th = 3.8
+
 
 class OneBoardTray(Tray):
+    def _build(self):
+        return self._add_status_led_holder(super()._build())
+
+    def _add_status_led_holder(self, tray):
+        """The led slides in from the top, facing out. Its wires come out of the back."""
+        z = dim.tray_floor_z
+        r, w, th = status_led_r, status_led_w, status_led_th
+        bottom_z = status_led_z - w / 2
+        block = box(th + 2.6, w + 3, status_led_z + 7 - z, at=(r, 0, z))
+        pocket = box(th, w, 50, at=(r, 0, bottom_z))
+        window = box(20, w - 3, 50, at=(r, 0, bottom_z + 1.2))
+        block = block.cut(pocket).cut(window)
+        return tray.union(block.rotate_z(status_led_angle))
+
     def _add_led_mounts(self, tray):
         optic = LedOptic()
         z = dim.tray_floor_z
@@ -86,4 +108,8 @@ class OneBoardCover(Cover):
         return cut_all(cover.union(place(block)), [place(pocket), place(usb)])
 
     def _board_pegs(self):
-        return []
+        """There's no peg for the board, only one that keeps the status led in place."""
+        plate_z = dim.cover_top_z - dim.cover_plate_th
+        z = status_led_z + 5.1 + 0.6
+        peg = box(status_led_th - 1, 4, plate_z - z, at=(status_led_r, 0, z))
+        return [peg.rotate_z(status_led_angle)]

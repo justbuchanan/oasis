@@ -71,10 +71,8 @@ mainboard_back_y = -(v1.mainboard_arc_r - v1.mainboard_arc_to_back_dist)
 mainboard_hole_y = mainboard_back_y - v1.mainboard_hole_offset
 usb_angle = 270 + v1.mainboard_usb_port_angle_deg
 status_led_angle = 289.2
-# Two posts, on either side of the usb port, with lips that the board's curved edge is
-# pushed up against. These line up the port with its opening in the Cover.
-mainboard_stop_angles = (usb_angle - 7.5, usb_angle + 7.5)
-mainboard_stop_w = 6
+# This has to match the KiCad files.
+mainboard_screw = (0, -86)
 # side of the MistCap that the mister's wires come out of
 mister_wire_angle = 225
 # Pocket next to the Tank that holds the mister's connector. Unplugging it lets the

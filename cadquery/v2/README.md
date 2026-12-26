@@ -30,6 +30,8 @@ cq-cli --infile cadquery/oasis.py --expression="v2_terrarium(explode=30)" --outf
 
 The board is held by four clips, one M3x6 screw at the back, and three posts underneath. It drops straight in from the top. The USB-C port is lower than on the mainboard.
 
+There's a holder at the front for a round WS2812B board, up to 10.2mm across and 3.5mm thick. It shows the status through the slots in the `Cover`. The board in the repo doesn't have a plug for it yet, so leave it empty. Slide it in from the top with the LED facing out and the wires in the back. The `Cover` keeps it from coming out.
+
 ## Purchased parts that differ from v1
 
 - 8" x 12" glass cylinder vase, in place of the acrylic sheet and cement. The walls no longer lift off. See below for which ones fit.
@@ -47,7 +49,7 @@ The board is held by four clips, one M3x6 screw at the back, and three posts und
 | --- | --- |
 | 4x M3x25 | Tray to Cover |
 | 3x M3x10 | Collar to Tray |
-| 2x M3x10 | mainboard |
+| 1x M3x10 | mainboard |
 
 Make cutting templates for the wicks with this command. Print it at 100% scale.
 
@@ -75,14 +77,14 @@ The fan isn't needed to cool the LEDs.
 
 ## Assembly
 
-1. Put the optics in the `Tray`. Plug the cable into the LED board, turn the board so that its connector points at the block for the mainboard's screws, and snap it into the clips.
+1. Put the optics in the `Tray`. Plug the cable into the LED board, turn the board so that its connector is between the exhaust and the post with the mainboard's screw hole, and snap it into the clips.
 2. Slide the fan into its slot, blowing away from the middle. The arrows on its frame show the direction. Wrap the extra cable around the two posts next to it.
-3. Plug the cables into the bottom of the mainboard. Set it on its posts, push it out against the two lips next to the USB port, and add its two screws. Wrap extra cable around the two posts underneath.
+3. Plug the cables into the bottom of the mainboard. Set it on its posts and add its screw, next to the USB port. Wrap extra cable around the two posts with wide tops underneath.
 4. Drop the exhaust flap's pins into the slots on top of its two posts. It should swing freely.
 5. Put the humidity sensor into the `Collar` with its pins facing up, and then the `SensorSpacer`. Screw the `Collar` onto the `Tray`.
 6. Push the sensor's plug through the slot in the `Tray`, and check that GND and 3V3 line up. Everything but the mister can be tested at this point.
 7. Put the mister's cable through the hole next to its shelf in the `Cover` and seal it with silicone. The mainboard's end is a 2-pin JST PH plug, which fits through. Leave enough wire to reach the mainboard with the `Cover` lying next to the `Tray`.
-8. Plug in the mister's cable and lower the `Cover`. A peg goes into the mainboard's hole and holds the board down. Turn the lid over and add the four long screws.
+8. Plug in the mister's cable and lower the `Cover`. A peg goes into the mainboard's other hole and holds the board down. Turn the lid over and add the four long screws.
 9. If you're using foam tape, stick it inside of the lip on the bottom of the `Cover`.
 10. Drop in the `Tank` with its tab in between the two ribs, and plug in the mister. Put on the `Crown` with its grip at the front. It won't sit flat if its grip is over the tab or the wires.
 
